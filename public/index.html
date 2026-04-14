@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    
+    <!-- Lien vers le manifest PWA -->
+    <link rel="manifest" href="/manifest.json" />
+    
+    <!-- Thème de couleur pour la barre d'adresse -->
+    <meta name="theme-color" content="#FFD700" />
+    
+    <!-- Configuration pour iOS -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="FASO TICKET" />
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FASO TICKET - Billetterie Événementielle</title>
+    <meta name="description" content="Solution de billetterie simple et sécurisée pour vos événements au Burkina Faso" />
+</head>
+<body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+    
+    <!-- Enregistrement du service worker -->
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('/sw.js')
+            .then((registration) => {
+              console.log('Service Worker enregistré avec succès:', registration.scope);
+            })
+            .catch((error) => {
+              console.log('Échec de l\'enregistrement du Service Worker:', error);
+            });
+        });
+      }
+    </script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+/* =====================================================
+   THÈME PÂQUES - FASO TICKET
+   Couleurs : Orange (#FF9800) et Vert (#4CAF50)
+   Animations : Lapins, œufs, poussins, cloches
+   ===================================================== */
+
+.theme-paques {
+  --primary-color: #FF9800;
+  --secondary-color: #4CAF50;
+}
+
+/* Fond printanier */
+.theme-paques body {
+  background: linear-gradient(135deg, #1a2a1a 0%, #2a3a2a 100%);
+}
+
+/* Lapin qui saute */
+.theme-paques .rabbit {
+  position: fixed;
+  bottom: 20px;
+  left: 20px;
+  font-size: 50px;
+  animation: rabbitHop 2s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+@keyframes rabbitHop {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-25px); }
+}
+
+/* Œuf qui tourne */
+.theme-paques .egg {
+  position: fixed;
+  top: 20%;
+  right: 10%;
+  font-size: 45px;
+  animation: eggSpin 3s linear infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+@keyframes eggSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* Poussin */
+.theme-paques .chick {
+  position: fixed;
+  bottom: 30px;
+  right: 30px;
+  font-size: 40px;
+  animation: chickPeck 1.5s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+@keyframes chickPeck {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+
+/* Cloche qui sonne */
+.theme-paques .bell {
+  position: fixed;
+  top: 15%;
+  left: 10%;
+  font-size: 45px;
+  animation: bellRing 2s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+@keyframes bellRing {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(15deg); }
+  75% { transform: rotate(-15deg); }
+}
+
+/* Boutons */
+.theme-paques .bg-festival-yellow,
+.theme-paques button.bg-festival-yellow {
+  background: linear-gradient(135deg, #FF9800, #F57C00) !important;
+}
+
+.theme-paques .text-festival-yellow {
+  color: #4CAF50 !important;
+}

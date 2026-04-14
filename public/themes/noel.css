@@ -1,0 +1,93 @@
+/* =====================================================
+   THÈME NOËL - VERSION LÉGÈRE (NON INTRUSIVE)
+   Couleurs : Rouge (#D42D2D) et Vert (#2E7D32)
+   ===================================================== */
+
+.theme-noel {
+  --primary-color: #D42D2D;
+  --secondary-color: #2E7D32;
+}
+
+/* Flocons très légers en arrière-plan */
+.theme-noel {
+  position: relative;
+}
+
+.theme-noel::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  background-image: radial-gradient(circle at 10% 20%, rgba(255,255,255,0.05) 1px, transparent 1px);
+  background-size: 30px 30px;
+  z-index: 0;
+}
+
+/* =====================================================
+   DÉCORATIONS : PÈRE NOËL (HAUT DROIT) ET SAPIN (HAUT GAUCHE)
+   ===================================================== */
+
+/* Sapin en haut à gauche */
+.theme-noel .sapin {
+  position: fixed;
+  top: 15px;
+  left: 15px;
+  font-size: 35px;
+  opacity: 0.5;
+  pointer-events: none;
+  z-index: 9999;
+  animation: sapinShake 3s ease-in-out infinite;
+}
+
+@keyframes sapinShake {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(5deg); }
+}
+
+/* Père Noël en haut à droite */
+.theme-noel .pere-noel {
+  position: fixed;
+  top: 15px;
+  right: 15px;
+  font-size: 40px;
+  opacity: 0.5;
+  pointer-events: none;
+  z-index: 9999;
+  animation: pereNoelWave 2s ease-in-out infinite;
+}
+
+@keyframes pereNoelWave {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+
+/* Boutons */
+.theme-noel .bg-festival-yellow,
+.theme-noel button.bg-festival-yellow,
+.theme-noel .btn-primary {
+  background: linear-gradient(135deg, #D42D2D, #8B0000) !important;
+  border-color: #FFD700 !important;
+}
+
+.theme-noel .bg-festival-yellow:hover,
+.theme-noel button.bg-festival-yellow:hover {
+  background: linear-gradient(135deg, #ff4444, #aa0000) !important;
+}
+
+/* Bordures */
+.theme-noel .border-festival-yellow {
+  border-color: #D42D2D !important;
+}
+
+/* Texte */
+.theme-noel .text-festival-yellow {
+  color: #FFD700 !important;
+}
+
+/* Cartes */
+.theme-noel .bg-festival-dark {
+  background: linear-gradient(135deg, #1a1a2e, #16213e);
+}

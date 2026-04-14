@@ -1,0 +1,92 @@
+/* =====================================================
+   THÈME RAMADAN - FASO TICKET
+   Couleurs : Vert (#2E7D32) et Or (#FFD700)
+   Animations : Croissant lune, étoiles, lanternes, mosquée
+   ===================================================== */
+
+.theme-ramadan {
+  --primary-color: #2E7D32;
+  --secondary-color: #FFD700;
+}
+
+/* Fond nuit sacrée */
+.theme-ramadan body {
+  background: linear-gradient(135deg, #0a1a0a 0%, #1a2a1a 100%);
+}
+
+/* Croissant lune */
+.theme-ramadan .moon {
+  position: fixed;
+  top: 30px;
+  right: 30px;
+  font-size: 70px;
+  animation: moonGlow 3s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+@keyframes moonGlow {
+  0%, 100% { filter: drop-shadow(0 0 5px #FFD700); transform: scale(1); }
+  50% { filter: drop-shadow(0 0 20px #FFD700); transform: scale(1.05); }
+}
+
+/* Étoiles scintillantes */
+.theme-ramadan .star {
+  position: fixed;
+  font-size: 25px;
+  animation: starTwinkle 2s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+.theme-ramadan .star:nth-child(2) { top: 15%; left: 20%; animation-delay: 0s; }
+.theme-ramadan .star:nth-child(3) { top: 40%; left: 10%; animation-delay: 0.7s; }
+.theme-ramadan .star:nth-child(4) { bottom: 30%; right: 15%; animation-delay: 1.4s; }
+.theme-ramadan .star:nth-child(5) { top: 60%; right: 30%; animation-delay: 0.3s; }
+
+@keyframes starTwinkle {
+  0%, 100% { opacity: 0.3; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.2); text-shadow: 0 0 10px #FFD700; }
+}
+
+/* Lanterne */
+.theme-ramadan .lantern {
+  position: fixed;
+  bottom: 20px;
+  left: 20px;
+  font-size: 50px;
+  animation: lanternSwing 3s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+@keyframes lanternSwing {
+  0%, 100% { transform: rotate(-5deg); }
+  50% { transform: rotate(5deg); }
+}
+
+/* Mosquée */
+.theme-ramadan .mosque {
+  position: fixed;
+  bottom: 10px;
+  right: 20px;
+  font-size: 55px;
+  animation: mosqueGlow 4s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+@keyframes mosqueGlow {
+  0%, 100% { filter: drop-shadow(0 0 5px #FFD700); }
+  50% { filter: drop-shadow(0 0 15px #FFD700); }
+}
+
+/* Boutons */
+.theme-ramadan .bg-festival-yellow,
+.theme-ramadan button.bg-festival-yellow {
+  background: linear-gradient(135deg, #2E7D32, #1B5E20) !important;
+}
+
+.theme-ramadan .text-festival-yellow {
+  color: #FFD700 !important;
+}

@@ -1,0 +1,88 @@
+/* =====================================================
+   THÈME INDÉPENDANCE BURKINA FASO - FASO TICKET
+   Couleurs : Rouge (#EF2B2D), Vert (#009E49), Jaune (#FCD116)
+   Animations : Drapeau, étoile, confettis
+   ===================================================== */
+
+.theme-independance-bf {
+  --primary-color: #EF2B2D;
+  --secondary-color: #FCD116;
+}
+
+/* Fond aux couleurs du Burkina */
+.theme-independance-bf body {
+  background: linear-gradient(135deg, #EF2B2D 0%, #FCD116 50%, #009E49 100%);
+  background-attachment: fixed;
+}
+
+/* Drapeau qui flotte */
+.theme-independance-bf .flag {
+  position: fixed;
+  top: 20px;
+  left: 20px;
+  font-size: 70px;
+  animation: flagWave 2s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+@keyframes flagWave {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(5deg); }
+  75% { transform: rotate(-5deg); }
+}
+
+/* Étoile jaune centrale */
+.theme-independance-bf .star-bf {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 100px;
+  animation: starPulse 2s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 9998;
+  opacity: 0.15;
+}
+
+@keyframes starPulse {
+  0%, 100% { opacity: 0.1; transform: translate(-50%, -50%) scale(0.9); }
+  50% { opacity: 0.2; transform: translate(-50%, -50%) scale(1.1); }
+}
+
+/* Confettis */
+.theme-independance-bf .confetti {
+  position: fixed;
+  top: -20px;
+  font-size: 25px;
+  animation: confettiFall 5s linear infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+@keyframes confettiFall {
+  0% { top: -20px; transform: rotate(0deg); }
+  100% { top: 110%; transform: rotate(360deg); }
+}
+
+/* Drapeau en haut à droite */
+.theme-independance-bf .flag-right {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  font-size: 50px;
+  animation: flagWave 2s ease-in-out infinite 0.5s;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+/* Boutons */
+.theme-independance-bf .bg-festival-yellow,
+.theme-independance-bf button.bg-festival-yellow {
+  background: linear-gradient(135deg, #EF2B2D, #009E49) !important;
+  border-color: #FCD116 !important;
+}
+
+.theme-independance-bf .text-festival-yellow {
+  color: #FCD116 !important;
+}

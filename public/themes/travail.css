@@ -1,0 +1,73 @@
+/* =====================================================
+   THÈME FÊTE DU TRAVAIL - FASO TICKET
+   Couleurs : Jaune (#FFD700) et Bleu (#2196F3)
+   Animations : Rubans, outils, mains qui applaudissent
+   ===================================================== */
+
+.theme-travail {
+  --primary-color: #FFD700;
+  --secondary-color: #2196F3;
+}
+
+/* Fond dynamique */
+.theme-travail body {
+  background: linear-gradient(135deg, #1a1a2a 0%, #2a2a3a 100%);
+}
+
+/* Ruban qui flotte */
+.theme-travail .ribbon {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  font-size: 50px;
+  animation: ribbonWave 2s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+@keyframes ribbonWave {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(10deg); }
+}
+
+/* Outils */
+.theme-travail .tools {
+  position: fixed;
+  bottom: 20px;
+  left: 20px;
+  font-size: 45px;
+  animation: toolsWork 1s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+@keyframes toolsWork {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(5px); }
+}
+
+/* Mains qui applaudissent */
+.theme-travail .hands {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  font-size: 50px;
+  animation: clap 0.8s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+@keyframes clap {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.1); }
+}
+
+/* Boutons */
+.theme-travail .bg-festival-yellow,
+.theme-travail button.bg-festival-yellow {
+  background: linear-gradient(135deg, #FFD700, #FFA000) !important;
+}
+
+.theme-travail .text-festival-yellow {
+  color: #2196F3 !important;
+}

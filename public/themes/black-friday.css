@@ -1,0 +1,84 @@
+/* =====================================================
+   THÈME BLACK FRIDAY - FASO TICKET
+   Couleurs : Noir (#000000) et Or (#FFD700)
+   Animations : Éclairs, réductions, paniers
+   ===================================================== */
+
+.theme-black-friday {
+  --primary-color: #000000;
+  --secondary-color: #FFD700;
+}
+
+/* Fond noir élégant */
+.theme-black-friday body {
+  background: linear-gradient(135deg, #0a0a0a 0%, #1a1a1a 100%);
+}
+
+/* Éclairs */
+.theme-black-friday .lightning {
+  position: fixed;
+  font-size: 45px;
+  animation: lightningStrike 1.5s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+.theme-black-friday .lightning:nth-child(1) { top: 20%; left: 15%; animation-delay: 0s; }
+.theme-black-friday .lightning:nth-child(2) { top: 40%; right: 20%; animation-delay: 0.8s; }
+.theme-black-friday .lightning:nth-child(3) { bottom: 25%; left: 25%; animation-delay: 1.5s; }
+
+@keyframes lightningStrike {
+  0%, 100% { opacity: 0.3; transform: scale(0.8); text-shadow: none; }
+  50% { opacity: 1; transform: scale(1.3); text-shadow: 0 0 20px #FFD700; }
+}
+
+/* Réduction */
+.theme-black-friday .discount {
+  position: fixed;
+  top: 15%;
+  right: 10%;
+  font-size: 40px;
+  animation: discountPop 2s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+@keyframes discountPop {
+  0%, 100% { transform: scale(0.9); opacity: 0.7; }
+  50% { transform: scale(1.2); opacity: 1; }
+}
+
+/* Panier d'achat */
+.theme-black-friday .cart {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  font-size: 50px;
+  animation: cartShake 1s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+@keyframes cartShake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-5px); }
+  75% { transform: translateX(5px); }
+}
+
+/* Boutons */
+.theme-black-friday .bg-festival-yellow,
+.theme-black-friday button.bg-festival-yellow {
+  background: linear-gradient(135deg, #000000, #333333) !important;
+  border: 2px solid #FFD700 !important;
+  color: #FFD700 !important;
+}
+
+.theme-black-friday .text-festival-yellow {
+  color: #FFD700 !important;
+  text-shadow: 0 0 5px #FFD700;
+}
+
+.theme-black-friday .bg-festival-dark {
+  background: #0a0a0a !important;
+  border-color: #FFD700 !important;
+}

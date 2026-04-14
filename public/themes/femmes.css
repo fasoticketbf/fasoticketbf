@@ -1,0 +1,66 @@
+/* =====================================================
+   THÈME FÊTE DES FEMMES - FASO TICKET
+   Couleurs : Rose (#E91E63) et Violet (#9C27B0)
+   Animations : Fleurs, cœurs, confettis roses
+   ===================================================== */
+
+.theme-femmes {
+  --primary-color: #E91E63;
+  --secondary-color: #9C27B0;
+}
+
+/* Fond floral */
+.theme-femmes body {
+  background: linear-gradient(135deg, #1a0a1a 0%, #2a1a2a 100%);
+}
+
+/* Fleurs qui flottent */
+.theme-femmes .flower {
+  position: fixed;
+  font-size: 35px;
+  animation: flowerFloat 4s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+.theme-femmes .flower:nth-child(1) { top: 10%; left: 5%; animation-delay: 0s; }
+.theme-femmes .flower:nth-child(2) { top: 20%; right: 8%; animation-delay: 0.5s; }
+.theme-femmes .flower:nth-child(3) { bottom: 15%; left: 10%; animation-delay: 1s; }
+.theme-femmes .flower:nth-child(4) { bottom: 25%; right: 5%; animation-delay: 1.5s; }
+
+@keyframes flowerFloat {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-20px) rotate(10deg); }
+}
+
+/* Cœurs qui montent */
+.theme-femmes .heart {
+  position: fixed;
+  bottom: 0;
+  font-size: 30px;
+  animation: heartRise 5s linear infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+.theme-femmes .heart:nth-child(5) { left: 15%; animation-duration: 4s; }
+.theme-femmes .heart:nth-child(6) { left: 30%; animation-duration: 5.5s; animation-delay: 1s; }
+.theme-femmes .heart:nth-child(7) { left: 70%; animation-duration: 4.5s; animation-delay: 0.5s; }
+.theme-femmes .heart:nth-child(8) { left: 85%; animation-duration: 5s; animation-delay: 2s; }
+
+@keyframes heartRise {
+  0% { bottom: -20px; opacity: 0; transform: scale(0.5); }
+  20% { opacity: 0.8; }
+  80% { opacity: 0.8; }
+  100% { bottom: 110%; opacity: 0; transform: scale(1.2); }
+}
+
+/* Boutons */
+.theme-femmes .bg-festival-yellow,
+.theme-femmes button.bg-festival-yellow {
+  background: linear-gradient(135deg, #E91E63, #9C27B0) !important;
+}
+
+.theme-femmes .text-festival-yellow {
+  color: #FFD700 !important;
+}

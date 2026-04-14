@@ -1,0 +1,446 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { supabase, creerReservation } from '../lib/supabase';
+import { 
+  Calendar, MapPin, Search, Filter, Ticket, Crown, Sparkles, Building2, Sofa,
+  Clock, AlertCircle, Loader, ArrowLeft, LogOut, ShoppingCart, CheckCircle
+} from 'lucide-react';
+import { format } from 'date-fns';
+import { fr } from 'date-fns/locale';
+import toast from 'react-hot-toast';
+import ReservationPopup from '../components/ReservationPopup';
+
+export default function BoutiqueReservation() {
+  const navigate = useNavigate();
+  const [evenements, setEvenements] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterLieu, setFilterLieu] = useState('');
+  const [clientId, setClientId] = useState(null);
+  const [clientEmail, setClientEmail] = useState(null);
+  const [nombreReservations, setNombreReservations] = useState(0);
+  
+  const [showReservationPopup, setShowReservationPopup] = useState(false);
+  const [selectedTicket, setSelectedTicket] = useState(null);
+  const [selectedEvent, setSelectedEvent] = useState(null);
+  const [reservationSuccess, setReservationSuccess] = useState(false);
+  
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    
+    // Vérifier si le client est connecté
+    const id = localStorage.getItem('reservation_client_id');
+    const email = localStorage.getItem('reservation_client_email');
+    
+    if (!id) {
+      toast.error('Veuillez vous connecter pour réserver');
+      navigate('/reservation/login');
+      return;
+    }
+    
+    setClientId(id);
+    setClientEmail(email);
+    
+    fetchEvenements();
+    fetchNombreReservations(id);
+    
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [navigate]);
+
+  const fetchEvenements = async () => {
+    try {
+      setLoading(true);
+      
+      const now = new Date().toISOString();
+      
+      // Récupérer tous les événements actifs à venir
+      const { data: events, error: eventsError } = await supabase
+        .from('evenements')
+        .select(`
+          *,
+          profiles:organisateur_id (
+            nom_structure,
+            plan_id
+          ),
+          ticket_types (*)
+        `)
+        .eq('est_actif', true)
+        .gte('date_event', now)
+        .order('date_event', { ascending: true });
+
+      if (eventsError) throw eventsError;
+
+      if (!events || events.length === 0) {
+        if (mountedRef.current) setEvenements([]);
+        setLoading(false);
+        return;
+      }
+
+      // Récupérer les plans pour connaître visible_a_la_boutique
+      const { data: plans } = await supabase
+        .from('plans')
+        .select('id, visible_a_la_boutique, nom');
+
+      const plansMap = new Map();
+      if (plans) {
+        plans.forEach(plan => {
+          plansMap.set(plan.id, {
+            visible_a_la_boutique: plan.visible_a_la_boutique !== undefined ? plan.visible_a_la_boutique : true,
+            nom: plan.nom
+          });
+        });
+      }
+
+      // Filtrer les événements visibles dans la boutique
+      const boutiqueEvents = events.filter(event => {
+        const planId = event.profiles?.plan_id;
+        const plan = plansMap.get(planId);
+        if (!plan) return true;
+        return plan.visible_a_la_boutique === true;
+      });
+
+      // Filtrer les tickets avec stock >= 2 (pour permettre la réservation)
+      const eventsWithValidTickets = boutiqueEvents.map(event => {
+        const validTickets = event.ticket_types?.filter(t => t.stock >= 2) || [];
+        return {
+          ...event,
+          ticket_types: validTickets,
+          prixMin: validTickets.length > 0 ? Math.min(...validTickets.map(t => t.prix)) : 0,
+          typesDisponibles: validTickets.length
+        };
+      }).filter(event => event.ticket_types.length > 0);
+
+      if (mountedRef.current) {
+        setEvenements(eventsWithValidTickets);
+      }
+      
+    } catch (error) {
+      console.error('Erreur chargement événements:', error);
+      toast.error('Erreur lors du chargement des événements');
+    } finally {
+      if (mountedRef.current) setLoading(false);
+    }
+  };
+
+  const fetchNombreReservations = async (id) => {
+    try {
+      const { count, error } = await supabase
+        .from('reservations')
+        .select('*', { count: 'exact', head: true })
+        .eq('client_id', id)
+        .eq('statut', 'en_attente');
+      
+      if (error) throw error;
+      if (mountedRef.current) {
+        setNombreReservations(count || 0);
+      }
+    } catch (error) {
+      console.error('Erreur comptage réservations:', error);
+    }
+  };
+
+  const getIconeForCategorie = (categorie) => {
+    switch(categorie) {
+      case 'vip': return <Crown className="h-3 w-3" />;
+      case 'vvip': return <Sparkles className="h-3 w-3" />;
+      case 'stand': return <Building2 className="h-3 w-3" />;
+      case 'salon': return <Sofa className="h-3 w-3" />;
+      default: return <Ticket className="h-3 w-3" />;
+    }
+  };
+
+  const formatDate = (date) => {
+    return format(new Date(date), 'dd MMMM yyyy', { locale: fr });
+  };
+
+  const handleReserverClick = (ticket, event) => {
+    if (nombreReservations >= 3) {
+      toast.error('Vous avez déjà 3 réservations en cours');
+      return;
+    }
+    
+    // Calculer la date maximale (J-2 avant l'événement)
+    const eventDate = new Date(event.date_event);
+    const maxDate = new Date(eventDate);
+    maxDate.setDate(eventDate.getDate() - 2);
+    
+    setSelectedTicket(ticket);
+    setSelectedEvent(event);
+    setShowReservationPopup(true);
+  };
+
+  const handleConfirmReservation = async (dateLimite) => {
+    try {
+      const result = await creerReservation(
+        clientId,
+        selectedEvent.id,
+        selectedTicket.id,
+        dateLimite,
+        1
+      );
+      
+      if (result.success) {
+        toast.success('Réservation confirmée !');
+        setReservationSuccess(true);
+        setShowReservationPopup(false);
+        
+        // Mettre à jour le nombre de réservations
+        setNombreReservations(prev => prev + 1);
+        
+        // Rafraîchir les événements pour mettre à jour les stocks
+        setTimeout(() => {
+          fetchEvenements();
+        }, 500);
+      } else {
+        toast.error(result.error || 'Erreur lors de la réservation');
+      }
+    } catch (error) {
+      console.error('❌ Erreur réservation:', error);
+      toast.error('Erreur lors de la réservation');
+      throw error;
+    }
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('reservation_client_id');
+    localStorage.removeItem('reservation_client_email');
+    toast.success('Déconnexion réussie');
+    navigate('/');
+  };
+
+  const evenementsFiltres = evenements.filter(event => {
+    const matchesSearch = event.nom.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                         event.profiles?.nom_structure?.toLowerCase().includes(searchTerm.toLowerCase());
+    const matchesLieu = !filterLieu || event.lieu === filterLieu;
+    return matchesSearch && matchesLieu;
+  });
+
+  const lieux = [...new Set(evenements.map(e => e.lieu))];
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-festival-black flex items-center justify-center">
+        <Loader className="h-12 w-12 text-festival-yellow animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-festival-black py-12">
+      <div className="container mx-auto px-4">
+        {/* En-tête */}
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
+          <div>
+            <button
+              onClick={() => navigate('/')}
+              className="flex items-center gap-2 text-gray-400 hover:text-festival-yellow transition mb-2"
+            >
+              <ArrowLeft className="h-5 w-5" />
+              Retour à l'accueil
+            </button>
+            <h1 className="text-3xl font-bold text-white">
+              Réserver des <span className="text-festival-yellow">tickets</span>
+            </h1>
+            <p className="text-gray-400 mt-1">
+              Connecté en tant que <span className="text-festival-yellow">{clientEmail}</span>
+            </p>
+          </div>
+          <div className="flex gap-3">
+            <div className="bg-festival-dark px-4 py-2 rounded-lg border border-festival-gray">
+              <span className="text-gray-400 text-sm">Réservations : </span>
+              <span className="text-festival-yellow font-bold">{nombreReservations}/3</span>
+            </div>
+            <Link
+              to="/reservation/mes-reservations"
+              className="bg-festival-dark text-festival-yellow px-4 py-2 rounded-lg border border-festival-yellow/30 hover:bg-festival-yellow/10 transition flex items-center gap-2"
+            >
+              <ShoppingCart className="h-4 w-4" />
+              Mes réservations
+            </Link>
+            <button
+              onClick={handleLogout}
+              className="bg-festival-red/20 text-festival-red px-4 py-2 rounded-lg hover:bg-festival-red/30 transition flex items-center gap-2"
+            >
+              <LogOut className="h-4 w-4" />
+              Déconnexion
+            </button>
+          </div>
+        </div>
+
+        {/* Message de succès */}
+        {reservationSuccess && (
+          <div className="mb-6 p-4 bg-green-500/10 border border-green-500/30 rounded-lg flex items-center gap-3">
+            <CheckCircle className="h-5 w-5 text-green-500" />
+            <div>
+              <p className="text-white font-medium">Réservation réussie !</p>
+              <p className="text-gray-400 text-sm">
+                Votre réservation a été enregistrée. Vous pouvez la retrouver dans "Mes réservations".
+              </p>
+            </div>
+            <button
+              onClick={() => setReservationSuccess(false)}
+              className="ml-auto text-gray-400 hover:text-white"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        {/* Filtres */}
+        <div className="max-w-6xl mx-auto mb-8">
+          <div className="flex flex-col md:flex-row gap-4">
+            <div className="flex-1 relative">
+              <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-500" />
+              <input
+                type="text"
+                placeholder="Rechercher un événement..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="w-full bg-festival-dark text-white pl-12 pr-4 py-3 rounded-lg border border-festival-gray focus:border-festival-yellow focus:outline-none transition"
+              />
+            </div>
+            
+            {lieux.length > 0 && (
+              <div className="relative md:w-48">
+                <Filter className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-500" />
+                <select
+                  value={filterLieu}
+                  onChange={(e) => setFilterLieu(e.target.value)}
+                  className="w-full bg-festival-dark text-white pl-12 pr-4 py-3 rounded-lg border border-festival-gray focus:border-festival-yellow focus:outline-none transition appearance-none"
+                >
+                  <option value="">Tous les lieux</option>
+                  {lieux.map(lieu => (
+                    <option key={lieu} value={lieu}>{lieu}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Note d'information */}
+        <div className="max-w-6xl mx-auto mb-6">
+          <div className="bg-festival-yellow/10 border border-festival-yellow/30 rounded-lg p-4">
+            <div className="flex gap-3">
+              <AlertCircle className="h-5 w-5 text-festival-yellow flex-shrink-0" />
+              <div className="text-sm text-gray-300">
+                <p className="font-bold text-festival-yellow mb-1">Comment réserver ?</p>
+                <p className="text-xs">
+                  Cliquez sur "Réserver" pour le ticket de votre choix. Vous pourrez définir une date limite.
+                  Revenez avant cette date pour acheter votre ticket, sinon la réservation sera annulée.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Liste des événements */}
+        {evenementsFiltres.length === 0 ? (
+          <div className="text-center py-12">
+            <div className="text-gray-500 text-lg">
+              Aucun événement disponible pour le moment.
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 max-w-6xl mx-auto">
+            {evenementsFiltres.map((event) => (
+              <div
+                key={event.id}
+                className="bg-festival-dark rounded-xl overflow-hidden border border-festival-gray hover:border-festival-yellow transition"
+              >
+                <div className="relative h-48 overflow-hidden">
+                  <img
+                    src={event.affiche_url}
+                    alt={event.nom}
+                    className="w-full h-full object-cover"
+                    onError={(e) => {
+                      e.target.onerror = null;
+                      e.target.src = 'https://via.placeholder.com/400x200?text=FASO+TICKET';
+                    }}
+                  />
+                </div>
+
+                <div className="p-6">
+                  <h3 className="text-xl font-bold text-white mb-2">{event.nom}</h3>
+                  
+                  <div className="space-y-2 mb-4">
+                    <div className="flex items-center gap-2 text-gray-400">
+                      <Calendar className="h-4 w-4 text-festival-yellow" />
+                      <span className="text-sm">{formatDate(event.date_event)}</span>
+                    </div>
+                    <div className="flex items-center gap-2 text-gray-400">
+                      <MapPin className="h-4 w-4 text-festival-yellow" />
+                      <span className="text-sm">{event.lieu}</span>
+                    </div>
+                  </div>
+
+                  {/* Tickets disponibles */}
+                  <div className="mb-4">
+                    <p className="text-xs text-gray-500 mb-2">Tickets disponibles :</p>
+                    <div className="space-y-2">
+                      {event.ticket_types?.map((ticket) => (
+                        <div
+                          key={ticket.id}
+                          className="flex items-center justify-between p-2 bg-festival-black rounded-lg"
+                        >
+                          <div className="flex items-center gap-2">
+                            <div 
+                              className="w-3 h-3 rounded-full"
+                              style={{ backgroundColor: ticket.badge_couleur }}
+                            />
+                            <span className="text-white text-sm">{ticket.nom}</span>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="text-festival-yellow font-bold">
+                              {ticket.prix.toLocaleString()} FCFA
+                            </span>
+                            <button
+                              onClick={() => handleReserverClick(ticket, event)}
+                              disabled={nombreReservations >= 3}
+                              className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
+                                nombreReservations >= 3
+                                  ? 'bg-gray-600 text-gray-400 cursor-not-allowed'
+                                  : 'bg-festival-yellow text-festival-black hover:bg-yellow-400'
+                              }`}
+                            >
+                              Réserver
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Popup de réservation */}
+      {selectedTicket && selectedEvent && (
+        <ReservationPopup
+          isOpen={showReservationPopup}
+          onClose={() => {
+            setShowReservationPopup(false);
+            setSelectedTicket(null);
+            setSelectedEvent(null);
+          }}
+          onConfirm={handleConfirmReservation}
+          ticket={selectedTicket}
+          event={selectedEvent}
+          clientId={clientId}
+          maxDate={(() => {
+            const eventDate = new Date(selectedEvent.date_event);
+            eventDate.setDate(eventDate.getDate() - 2);
+            return eventDate.toISOString();
+          })()}
+        />
+      )}
+    </div>
+  );
+}

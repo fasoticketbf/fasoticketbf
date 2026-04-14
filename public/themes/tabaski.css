@@ -1,0 +1,85 @@
+/* =====================================================
+   THÈME TABASKI - FASO TICKET
+   Couleurs : Marron (#8B4513) et Or (#DAA520)
+   Animations : Moutons, têtes de mouton, décorations
+   ===================================================== */
+
+.theme-tabaski {
+  --primary-color: #8B4513;
+  --secondary-color: #DAA520;
+}
+
+/* Fond chaleureux */
+.theme-tabaski body {
+  background: linear-gradient(135deg, #3d2b1f 0%, #5c3d2e 100%);
+}
+
+/* Mouton qui saute à gauche */
+.theme-tabaski .sheep-left {
+  position: fixed;
+  bottom: 20px;
+  left: 20px;
+  font-size: 55px;
+  animation: sheepJump 2s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+/* Mouton à droite */
+.theme-tabaski .sheep-right {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  font-size: 55px;
+  animation: sheepJump 2s ease-in-out infinite 0.5s;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+/* Tête de mouton qui apparaît */
+.theme-tabaski .sheep-head {
+  position: fixed;
+  top: 15%;
+  right: 10%;
+  font-size: 45px;
+  animation: headAppear 3s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+@keyframes sheepJump {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-25px); }
+}
+
+@keyframes headAppear {
+  0%, 100% { opacity: 0; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.2); }
+}
+
+/* Étoiles décoratives */
+.theme-tabaski .star-deco {
+  position: fixed;
+  top: 10%;
+  left: 20%;
+  font-size: 30px;
+  animation: starTwinkle 1.5s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+@keyframes starTwinkle {
+  0%, 100% { opacity: 0.3; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.2); text-shadow: 0 0 10px #DAA520; }
+}
+
+/* Boutons */
+.theme-tabaski .bg-festival-yellow,
+.theme-tabaski button.bg-festival-yellow {
+  background: linear-gradient(135deg, #8B4513, #654321) !important;
+  border-color: #DAA520 !important;
+}
+
+.theme-tabaski .text-festival-yellow {
+  color: #DAA520 !important;
+}

@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>FASO TICKET - Hors ligne</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+      background: #000000;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    
+    .container {
+      max-width: 400px;
+      width: 100%;
+      text-align: center;
+    }
+    
+    .card {
+      background: #1A1A1A;
+      border-radius: 16px;
+      padding: 32px 24px;
+      border: 1px solid #2D2D2D;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+    }
+    
+    .icon {
+      width: 80px;
+      height: 80px;
+      margin: 0 auto 24px;
+      background: rgba(255, 215, 0, 0.1);
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    
+    .icon svg {
+      width: 48px;
+      height: 48px;
+    }
+    
+    h1 {
+      font-size: 24px;
+      font-weight: bold;
+      color: #FFD700;
+      margin-bottom: 12px;
+    }
+    
+    h2 {
+      font-size: 20px;
+      font-weight: bold;
+      color: white;
+      margin-bottom: 16px;
+    }
+    
+    p {
+      color: #9CA3AF;
+      font-size: 14px;
+      line-height: 1.5;
+      margin-bottom: 24px;
+    }
+    
+    .button {
+      display: inline-block;
+      background: #FFD700;
+      color: #000000;
+      font-weight: bold;
+      padding: 12px 24px;
+      border-radius: 12px;
+      text-decoration: none;
+      font-size: 16px;
+      transition: background 0.3s ease;
+      margin-bottom: 16px;
+      width: 100%;
+      text-align: center;
+      border: none;
+      cursor: pointer;
+    }
+    
+    .button:hover {
+      background: #e6c200;
+    }
+    
+    .button-secondary {
+      background: transparent;
+      color: #FFD700;
+      border: 1px solid #FFD700;
+    }
+    
+    .button-secondary:hover {
+      background: rgba(255, 215, 0, 0.1);
+    }
+    
+    .contact-info {
+      margin-top: 24px;
+      padding-top: 24px;
+      border-top: 1px solid #2D2D2D;
+    }
+    
+    .contact-info p {
+      margin-bottom: 8px;
+      font-size: 12px;
+    }
+    
+    .contact-info a {
+      color: #FFD700;
+      text-decoration: none;
+    }
+    
+    .contact-info a:hover {
+      text-decoration: underline;
+    }
+    
+    .retry-btn {
+      background: transparent;
+      border: 1px solid #2D2D2D;
+      color: #9CA3AF;
+      margin-top: 8px;
+    }
+    
+    .retry-btn:hover {
+      background: #2D2D2D;
+      color: white;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <div class="icon">
+        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#FFD700" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18.36 6.64A9 9 0 0 1 20.77 15"/>
+          <path d="M6.16 6.16a9 9 0 1 0 12.68 12.68"/>
+          <path d="M3 3l18 18"/>
+          <path d="M12 4v2"/>
+          <path d="M4 12h2"/>
+          <path d="M12 20v2"/>
+          <path d="M20 12h2"/>
+        </svg>
+      </div>
+      <h1>FASO TICKET</h1>
+      <h2>Vous êtes hors ligne</h2>
+      <p>
+        Votre connexion internet semble interrompue.<br>
+        Certaines fonctionnalités peuvent être limitées jusqu'au rétablissement de la connexion.
+      </p>
+      
+      <button class="button" onclick="window.location.reload()">
+        🔄 Réessayer
+      </button>
+      
+      <a href="/" class="button button-secondary">
+        🏠 Retour à l'accueil
+      </a>
+      
+      <div class="contact-info">
+        <p>📞 Besoin d'aide ?</p>
+        <p><a href="tel:01765372">📱 Appeler : 01 765 372</a></p>
+        <p><a href="https://wa.me/22601765372" target="_blank">💬 WhatsApp : 01 765 372</a></p>
+        <p><a href="mailto:ttahirou220@yahoo.com">✉️ ttahirou220@yahoo.com</a></p>
+      </div>
+      
+      <button class="button retry-btn" onclick="retryConnection()">
+        🔌 Vérifier la connexion
+      </button>
+    </div>
+  </div>
+  
+  <script>
+    function retryConnection() {
+      if (navigator.onLine) {
+        window.location.reload();
+      } else {
+        alert('Toujours hors ligne. Vérifiez votre connexion internet.');
+      }
+    }
+    
+    // Écouter le retour en ligne
+    window.addEventListener('online', () => {
+      window.location.reload();
+    });
+  </script>
+</body>
+</html>

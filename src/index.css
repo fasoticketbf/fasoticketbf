@@ -1,0 +1,347 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-festival-black text-white font-sans;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply bg-festival-yellow text-festival-black font-bold py-3 px-6 rounded-lg hover:bg-yellow-400 transition duration-300;
+  }
+  
+  .btn-secondary {
+    @apply bg-festival-red text-white font-bold py-3 px-6 rounded-lg hover:bg-red-600 transition duration-300;
+  }
+  
+  .card {
+    @apply bg-festival-dark rounded-xl p-6 border border-festival-gray;
+  }
+  
+  .input-field {
+    @apply w-full bg-festival-gray text-white rounded-lg px-4 py-3 focus:outline-none focus:ring-2 focus:ring-festival-yellow;
+  }
+}
+
+/* =====================================================
+   ANIMATIONS POUR LES THÈMES SAISONNIERS
+   ===================================================== */
+
+/* Animations générales */
+@keyframes fireworkPulse {
+  0%, 100% { opacity: 0.2; transform: scale(0.8); }
+  50% { opacity: 0.6; transform: scale(1.2); }
+}
+
+@keyframes starTwinkle {
+  0%, 100% { opacity: 0.2; transform: scale(0.8); }
+  50% { opacity: 0.6; transform: scale(1.2); }
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-10px); }
+}
+
+/* =====================================================
+   THÈME NOËL
+   ===================================================== */
+
+/* Bande défilante du Père Noël */
+.santa-sleigh {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 40px;
+  pointer-events: none;
+  z-index: 9998;
+  overflow: hidden;
+}
+
+.santa-sleigh-run {
+  position: absolute;
+  bottom: 0;
+  left: -200px;
+  white-space: nowrap;
+  font-size: 35px;
+  animation: santaRun 15s linear infinite;
+}
+
+@keyframes santaRun {
+  0% { left: -200px; }
+  100% { left: 110%; }
+}
+
+/* Rennes qui galopent */
+.reindeer {
+  position: fixed;
+  bottom: 5px;
+  font-size: 25px;
+  animation: reindeerGallop 0.5s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 9998;
+  opacity: 0.4;
+}
+
+.reindeer:nth-child(1) { left: 10%; animation-delay: 0s; }
+.reindeer:nth-child(2) { left: 25%; animation-delay: 0.1s; }
+.reindeer:nth-child(3) { left: 40%; animation-delay: 0.2s; }
+.reindeer:nth-child(4) { left: 55%; animation-delay: 0.3s; }
+.reindeer:nth-child(5) { left: 70%; animation-delay: 0.4s; }
+.reindeer:nth-child(6) { left: 85%; animation-delay: 0.5s; }
+
+@keyframes reindeerGallop {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+
+/* =====================================================
+   THÈME NOUVEL AN
+   ===================================================== */
+
+.firework {
+  animation: fireworkPulse 2s ease-in-out infinite;
+}
+
+.champagne {
+  animation: float 3s ease-in-out infinite;
+}
+
+/* =====================================================
+   THÈME RAMADAN
+   ===================================================== */
+
+.moon {
+  animation: moonGlow 3s ease-in-out infinite;
+}
+
+@keyframes moonGlow {
+  0%, 100% { filter: drop-shadow(0 0 2px #FFD700); }
+  50% { filter: drop-shadow(0 0 8px #FFD700); }
+}
+
+.star {
+  animation: starTwinkle 3s ease-in-out infinite;
+}
+
+/* =====================================================
+   THÈME TABASKI
+   ===================================================== */
+
+.sheep-left, .sheep-right {
+  animation: sheepBounce 2s ease-in-out infinite;
+}
+
+@keyframes sheepBounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+
+/* =====================================================
+   THÈME INDÉPENDANCE BURKINA
+   ===================================================== */
+
+.flag, .flag-right {
+  animation: flagWave 2s ease-in-out infinite;
+}
+
+@keyframes flagWave {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(3deg); }
+  75% { transform: rotate(-3deg); }
+}
+
+.star-bf {
+  animation: starPulse 2s ease-in-out infinite;
+}
+
+@keyframes starPulse {
+  0%, 100% { opacity: 0.2; transform: scale(0.9); }
+  50% { opacity: 0.5; transform: scale(1.1); }
+}
+
+/* =====================================================
+   THÈME FÊTE DES FEMMES
+   ===================================================== */
+
+.flower {
+  animation: flowerFloat 4s ease-in-out infinite;
+}
+
+@keyframes flowerFloat {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-8px) rotate(5deg); }
+}
+
+/* =====================================================
+   THÈME SAINT-VALENTIN
+   ===================================================== */
+
+.heart-float {
+  animation: heartFloat 3s ease-in-out infinite;
+}
+
+@keyframes heartFloat {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-8px) scale(1.1); }
+}
+
+/* =====================================================
+   THÈME PÂQUES
+   ===================================================== */
+
+.rabbit {
+  animation: rabbitHop 2s ease-in-out infinite;
+}
+
+@keyframes rabbitHop {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+
+.egg {
+  animation: eggSpin 4s linear infinite;
+}
+
+@keyframes eggSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* =====================================================
+   THÈME FÊTE DU TRAVAIL
+   ===================================================== */
+
+.ribbon {
+  animation: ribbonWave 2s ease-in-out infinite;
+}
+
+@keyframes ribbonWave {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(5deg); }
+}
+
+/* =====================================================
+   THÈME INDÉPENDANCE FRANCE
+   ===================================================== */
+
+.flag-fr {
+  animation: flagWaveFr 2s ease-in-out infinite;
+}
+
+@keyframes flagWaveFr {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(3deg); }
+  75% { transform: rotate(-3deg); }
+}
+
+/* =====================================================
+   THÈME HALLOWEEN
+   ===================================================== */
+
+.pumpkin {
+  animation: pumpkinGlow 2s ease-in-out infinite;
+}
+
+@keyframes pumpkinGlow {
+  0%, 100% { filter: drop-shadow(0 0 2px #FF6600); }
+  50% { filter: drop-shadow(0 0 8px #FF6600); }
+}
+
+.ghost {
+  animation: ghostFloat 3s ease-in-out infinite;
+}
+
+@keyframes ghostFloat {
+  0%, 100% { transform: translateY(0); opacity: 0.4; }
+  50% { transform: translateY(-8px); opacity: 0.7; }
+}
+
+/* =====================================================
+   THÈME BLACK FRIDAY
+   ===================================================== */
+
+.lightning {
+  animation: lightningFlash 1.5s ease-in-out infinite;
+}
+
+@keyframes lightningFlash {
+  0%, 100% { opacity: 0.2; transform: scale(0.8); }
+  50% { opacity: 0.6; transform: scale(1.2); }
+}
+
+/* =====================================================
+   VARIABLES CSS POUR LES THÈMES
+   ===================================================== */
+
+:root {
+  --theme-primary: #FFD700;
+  --theme-secondary: #000000;
+}
+
+/* Application des couleurs du thème */
+.theme-noel {
+  --theme-primary: #D42D2D;
+  --theme-secondary: #2E7D32;
+}
+
+.theme-nouvel-an {
+  --theme-primary: #FFD700;
+  --theme-secondary: #1A1A2E;
+}
+
+.theme-ramadan {
+  --theme-primary: #2E7D32;
+  --theme-secondary: #FFD700;
+}
+
+.theme-tabaski {
+  --theme-primary: #8B4513;
+  --theme-secondary: #DAA520;
+}
+
+.theme-independance-bf {
+  --theme-primary: #EF2B2D;
+  --theme-secondary: #FCD116;
+}
+
+.theme-femmes {
+  --theme-primary: #E91E63;
+  --theme-secondary: #9C27B0;
+}
+
+.theme-saint-valentin {
+  --theme-primary: #FF4081;
+  --theme-secondary: #F44336;
+}
+
+.theme-paques {
+  --theme-primary: #FF9800;
+  --theme-secondary: #4CAF50;
+}
+
+.theme-travail {
+  --theme-primary: #FFD700;
+  --theme-secondary: #2196F3;
+}
+
+.theme-independance-fr {
+  --theme-primary: #0055A4;
+  --theme-secondary: #EF4135;
+}
+
+.theme-halloween {
+  --theme-primary: #FF6600;
+  --theme-secondary: #4A0E4E;
+}
+
+.theme-black-friday {
+  --theme-primary: #000000;
+  --theme-secondary: #FFD700;
+}
