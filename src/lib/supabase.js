@@ -3,9 +3,6 @@ import { createClient } from '@supabase/supabase-js'
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
 
-// =====================================================
-// VALIDATION DES VARIABLES D'ENVIRONNEMENT
-// =====================================================
 if (!supabaseUrl || !supabaseAnonKey) {
   console.error('❌ Erreur: Variables Supabase manquantes dans .env')
   throw new Error('Configuration Supabase invalide')
@@ -18,7 +15,34 @@ try {
 }
 
 // =====================================================
-// CONFIGURATION DU CLIENT SUPABASE
+// CACHE POUR LES REQUÊTES RÉPÉTÉES
+// =====================================================
+const cache = new Map();
+const CACHE_TTL = 60000;
+
+export const invalidateCache = (key = null) => {
+  if (key) {
+    cache.delete(key);
+  } else {
+    cache.clear();
+  }
+};
+
+const getCached = (key) => {
+  const cached = cache.get(key);
+  if (cached && Date.now() - cached.timestamp < cached.ttl) {
+    return cached.data;
+  }
+  cache.delete(key);
+  return null;
+};
+
+const setCached = (key, data, ttl = CACHE_TTL) => {
+  cache.set(key, { data, timestamp: Date.now(), ttl });
+};
+
+// =====================================================
+// CONFIGURATION AVANCÉE DU CLIENT SUPABASE
 // =====================================================
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
@@ -37,39 +61,126 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     headers: {
       'x-application-name': 'fasoticket',
       'x-client-info': 'fasoticket-web'
+    },
+    fetch: (url, options) => {
+      const isUpload = url.includes('/storage/') && options?.method === 'POST';
+      const timeoutDuration = isUpload ? 60000 : 30000;
+      
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutDuration);
+      
+      return fetch(url, {
+        ...options,
+        signal: controller.signal
+      }).finally(() => clearTimeout(timeoutId));
+    }
+  },
+  realtime: {
+    params: {
+      eventsPerSecond: 10
+    },
+    reconnectAfterMs: (tries) => {
+      return Math.min(1000 * Math.pow(2, tries), 30000);
     }
   }
-})
+});
 
 // =====================================================
-// RÉCUPÉRATION DE L'HEURE SERVEUR (UTC UNIVERSELLE)
+// FONCTION DE REQUÊTE AVEC RETRY AUTOMATIQUE AVANCÉ
 // =====================================================
-export const getServerTime = async () => {
-  try {
-    const { data, error } = await supabase.rpc('get_server_time')
-    if (error) throw error
-    return new Date(data)
-  } catch (error) {
-    console.error('❌ Erreur récupération heure serveur:', error)
-    console.warn('⚠️ Utilisation de l\'heure locale comme fallback')
-    return new Date()
+export const executeWithRetry = async (queryFn, options = {}) => {
+  const {
+    maxRetries = 3,
+    baseDelay = 1000,
+    useCache = false,
+    cacheKey = null,
+    cacheTtl = CACHE_TTL,
+    onRetry = null
+  } = options;
+  
+  if (useCache && cacheKey) {
+    const cached = getCached(cacheKey);
+    if (cached !== null) {
+      return cached;
+    }
   }
-}
+  
+  let lastError;
+  
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      if (!navigator.onLine) {
+        throw new Error('NETWORK_OFFLINE');
+      }
+      
+      const result = await queryFn();
+      
+      if (useCache && cacheKey) {
+        setCached(cacheKey, result, cacheTtl);
+      }
+      
+      return result;
+      
+    } catch (error) {
+      lastError = error;
+      
+      if (error.message === 'NETWORK_OFFLINE') {
+        throw new Error('Pas de connexion internet');
+      }
+      
+      const isRetryable = 
+        error.message?.includes('timeout') ||
+        error.message?.includes('network') ||
+        error.message?.includes('fetch') ||
+        error.message?.includes('connection') ||
+        error.message?.includes('aborted') ||
+        error.name === 'AbortError' ||
+        error.code === 'ECONNRESET' ||
+        error.code === 'ETIMEDOUT' ||
+        error.code === '57014' ||
+        error.code === '23505' ||
+        error.code === '40001' ||
+        error.code === '40P01';
+      
+      console.warn(`⚠️ Tentative ${attempt}/${maxRetries} échouée:`, error.message);
+      
+      if (!isRetryable || attempt === maxRetries) {
+        throw error;
+      }
+      
+      if (onRetry) {
+        onRetry(attempt, maxRetries, error);
+      }
+      
+      const jitter = Math.random() * 500;
+      const delay = baseDelay * Math.pow(2, attempt - 1) + jitter;
+      console.log(`⏳ Attente ${Math.round(delay)}ms avant nouvelle tentative...`);
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
+  }
+  
+  throw lastError;
+};
+
+// =====================================================
+// FONCTIONS RPC AVEC RETRY ET CACHE
+// =====================================================
+
+export const getServerTime = async (useCache = false) => {
+  return executeWithRetry(async () => {
+    const { data, error } = await supabase.rpc('get_server_time');
+    if (error) throw error;
+    return new Date(data);
+  }, { useCache, cacheKey: 'server_time', cacheTtl: 10000 });
+};
 
 export const getServerTimeUTC = async () => {
-  try {
-    const { data, error } = await supabase.rpc('get_server_time')
-    if (error) throw error
-    return data
-  } catch (error) {
-    console.error('❌ Erreur récupération heure serveur UTC:', error)
-    return new Date().toISOString()
-  }
-}
-
-// =====================================================
-// FONCTIONS RPC - SYSTÈME D'ABONNEMENT
-// =====================================================
+  return executeWithRetry(async () => {
+    const { data, error } = await supabase.rpc('get_server_time');
+    if (error) throw error;
+    return data;
+  });
+};
 
 export const verifierPaiementOrganisateur = async ({
   transaction_id,
@@ -81,7 +192,7 @@ export const verifierPaiementOrganisateur = async ({
   numero_paiement = null,
   nom_paiement = null
 }) => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase.rpc('verifier_paiement_organisateur', {
       p_transaction_id: transaction_id,
       p_numero_depot: numero_depot,
@@ -91,239 +202,261 @@ export const verifierPaiementOrganisateur = async ({
       p_telephone: telephone,
       p_numero_paiement: numero_paiement,
       p_nom_paiement: nom_paiement
-    })
+    });
 
-    if (error) throw error
-    return data
-  } catch (error) {
-    console.error('❌ Erreur vérification paiement:', error)
-    return { success: false, message: error.message }
-  }
-}
+    if (error) throw error;
+    return data;
+  }, { maxRetries: 5, baseDelay: 2000 });
+};
 
 export const isCompteExpire = async (organisateurId) => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase.rpc('is_compte_expire', {
       p_organisateur_id: organisateurId
-    })
+    });
 
-    if (error) throw error
-    return data || false
-  } catch (error) {
-    console.error('❌ Erreur vérification expiration:', error)
-    return true
-  }
-}
-
-// =====================================================
-// FONCTIONS POUR LES CODES
-// =====================================================
+    if (error) throw error;
+    return data || false;
+  }, { useCache: true, cacheKey: `compte_expire_${organisateurId}`, cacheTtl: 60000 });
+};
 
 export const disableExpiredCodes = async () => {
-  try {
-    const { data, error } = await supabase.rpc('disable_expired_codes')
-    if (error) throw error
-    return data || 0
-  } catch (error) {
-    console.error('❌ Erreur désactivation codes expirés:', error)
-    return 0
-  }
-}
+  return executeWithRetry(async () => {
+    const { data, error } = await supabase.rpc('disable_expired_codes');
+    if (error) throw error;
+    return data || 0;
+  });
+};
 
 export const redeemCode = async (code) => {
-  try {
-    await disableExpiredCodes()
+  return executeWithRetry(async () => {
+    await disableExpiredCodes();
     
     const { data, error } = await supabase.rpc('redeem_code', {
       p_code: code.trim().toUpperCase()
-    })
+    });
     
-    if (error) throw error
-    return data
-  } catch (error) {
-    console.error('❌ Erreur redeem code:', error)
-    return { success: false, error: error.message }
-  }
-}
+    if (error) throw error;
+    return data;
+  }, { maxRetries: 2 });
+};
 
 export const markTicketAsDownloaded = async (ticketId) => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase.rpc('mark_ticket_downloaded', {
       p_ticket_id: ticketId
-    })
+    });
     
-    if (error) throw error
-    return data || { success: false }
-  } catch (error) {
-    console.error('❌ Erreur marquage ticket téléchargé:', error)
-    return { success: false, error: error.message }
-  }
-}
+    if (error) throw error;
+    return data || { success: false };
+  });
+};
+
+export const scanTicket = async (identifier) => {
+  return executeWithRetry(async () => {
+    const { data, error } = await supabase.rpc('scan_ticket', {
+      p_identifier: identifier
+    });
+    
+    if (error) throw error;
+    return data;
+  });
+};
 
 // =====================================================
-// FONCTIONS POUR LE SYSTÈME DE RÉSERVATION
+// FONCTIONS RÉSERVATION
 // =====================================================
 
-export const creerCompteReservation = async (email, password) => {
-  try {
+export const creerCompteReservation = async (email, password, nomComplet, whatsapp) => {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase.rpc('creer_compte_reservation', {
       p_email: email,
-      p_password: password
-    })
+      p_password: password,
+      p_nom_complet: nomComplet,
+      p_whatsapp: whatsapp
+    });
     
-    if (error) throw error
-    return data
-  } catch (error) {
-    console.error('❌ Erreur création compte réservation:', error)
-    return { success: false, error: error.message }
-  }
-}
+    if (error) throw error;
+    return data;
+  });
+};
 
 export const connecterClientReservation = async (email, password) => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase.rpc('connecter_client_reservation', {
       p_email: email,
       p_password: password
-    })
+    });
     
-    if (error) throw error
-    return data
-  } catch (error) {
-    console.error('❌ Erreur connexion client réservation:', error)
-    return { success: false, error: error.message }
-  }
-}
+    if (error) throw error;
+    return data;
+  });
+};
+
+export const getClientProfile = async (clientId) => {
+  return executeWithRetry(async () => {
+    const { data, error } = await supabase
+      .from('client_reservations')
+      .select('id, email, nom_complet, whatsapp, est_actif, created_at')
+      .eq('id', clientId)
+      .single();
+    
+    if (error) throw error;
+    return data;
+  });
+};
 
 export const creerReservation = async (clientId, evenementId, ticketTypeId, dateLimite, quantite = 1) => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase.rpc('creer_reservation', {
       p_client_id: clientId,
       p_evenement_id: evenementId,
       p_ticket_type_id: ticketTypeId,
       p_date_limite: dateLimite,
       p_quantite: quantite
-    })
+    });
     
-    if (error) throw error
-    return data
-  } catch (error) {
-    console.error('❌ Erreur création réservation:', error)
-    return { success: false, error: error.message }
+    if (error) throw error;
+    return data;
+  }, { maxRetries: 3 });
+};
+
+export const creerReservationsMultiples = async (clientId, evenementId, ticketTypeId, dateLimite, quantite) => {
+  const results = [];
+  
+  for (let i = 0; i < quantite; i++) {
+    const result = await creerReservation(clientId, evenementId, ticketTypeId, dateLimite, 1);
+    results.push(result);
+    
+    if (!result.success) {
+      break;
+    }
   }
-}
+  
+  return {
+    success: results.every(r => r.success),
+    results,
+    total: results.length
+  };
+};
 
 export const getReservationsClient = async (clientId) => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase.rpc('get_reservations_client', {
       p_client_id: clientId
-    })
+    });
     
-    if (error) throw error
-    return data
-  } catch (error) {
-    console.error('❌ Erreur récupération réservations client:', error)
-    return { success: false, reservations: [], error: error.message }
-  }
-}
+    if (error) throw error;
+    return data;
+  }, { useCache: true, cacheKey: `reservations_${clientId}`, cacheTtl: 30000 });
+};
 
 export const getReservationsOrganisateur = async (organisateurId) => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase.rpc('get_reservations_organisateur', {
       p_organisateur_id: organisateurId
-    })
+    });
     
-    if (error) throw error
-    return data
-  } catch (error) {
-    console.error('❌ Erreur récupération réservations organisateur:', error)
-    return { success: false, reservations: [], error: error.message }
-  }
-}
+    if (error) throw error;
+    return data;
+  });
+};
 
 export const acheterDepuisReservation = async (reservationId, transactionId, montantPaye) => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase.rpc('acheter_depuis_reservation', {
       p_reservation_id: reservationId,
       p_transaction_id: transactionId,
       p_montant_paye: montantPaye
-    })
+    });
     
-    if (error) throw error
-    return data
-  } catch (error) {
-    console.error('❌ Erreur achat depuis réservation:', error)
-    return { success: false, error: error.message }
-  }
-}
+    if (error) throw error;
+    return data;
+  }, { maxRetries: 3 });
+};
 
 export const peutReserver = async (clientId, evenementId, ticketTypeId, quantite = 1) => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase.rpc('peut_reserver', {
       p_client_id: clientId,
       p_evenement_id: evenementId,
       p_ticket_type_id: ticketTypeId,
       p_quantite: quantite
-    })
+    });
     
-    if (error) throw error
-    return data
-  } catch (error) {
-    console.error('❌ Erreur vérification réservation:', error)
-    return { peut_reserver: false, raison: error.message }
-  }
-}
+    if (error) throw error;
+    return data;
+  });
+};
 
 export const annulerReservationsExpirees = async () => {
-  try {
-    const { data, error } = await supabase.rpc('annuler_reservations_expirees')
+  return executeWithRetry(async () => {
+    const { data, error } = await supabase.rpc('annuler_reservations_expirees');
     
-    if (error) throw error
-    return data
-  } catch (error) {
-    console.error('❌ Erreur annulation réservations expirées:', error)
-    return { success: false, error: error.message }
-  }
-}
+    if (error) throw error;
+    return data;
+  });
+};
+
+export const expirerReservationsAutomatiquement = async () => {
+  return executeWithRetry(async () => {
+    const { data, error } = await supabase.rpc('expirer_reservations_automatiquement');
+    
+    if (error) throw error;
+    return data;
+  });
+};
+
+export const nettoyerComptesApresEvenement = async (evenementId) => {
+  return executeWithRetry(async () => {
+    const { data, error } = await supabase.rpc('nettoyer_comptes_apres_evenement', {
+      p_evenement_id: evenementId
+    });
+    
+    if (error) throw error;
+    return data;
+  });
+};
+
+export const nettoyerTousComptesExpires = async () => {
+  return executeWithRetry(async () => {
+    const { data, error } = await supabase.rpc('nettoyer_tous_comptes_expires');
+    
+    if (error) throw error;
+    return data;
+  });
+};
 
 // =====================================================
-// FONCTIONS POUR LE MODULE TRANSPORT
+// MODULE TRANSPORT
 // =====================================================
 
-/**
- * Vérifie si le module Transport est activé
- */
 export const isTransportActive = async () => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase
       .from('config_transport')
       .select('est_actif')
       .eq('id', 1)
-      .single()
+      .single();
     
     if (error) {
       if (error.code === 'PGRST116') {
-        return false
+        return false;
       }
-      throw error
+      throw error;
     }
     
-    return data?.est_actif || false
-  } catch (error) {
-    console.error('❌ Erreur vérification activation transport:', error)
-    return false
-  }
-}
+    return data?.est_actif || false;
+  }, { useCache: true, cacheKey: 'transport_active', cacheTtl: 60000 });
+};
 
-/**
- * Récupère la configuration complète du module Transport
- */
 export const getTransportConfig = async () => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase
       .from('config_transport')
       .select('*')
       .eq('id', 1)
-      .single()
+      .single();
     
     if (error) {
       if (error.code === 'PGRST116') {
@@ -338,9 +471,9 @@ export const getTransportConfig = async () => {
           delai_min_reservation: 30,
           delai_annulation: 60,
           commission_plateforme: 5
-        }
+        };
       }
-      throw error
+      throw error;
     }
     
     return data || {
@@ -354,30 +487,16 @@ export const getTransportConfig = async () => {
       delai_min_reservation: 30,
       delai_annulation: 60,
       commission_plateforme: 5
-    }
-  } catch (error) {
-    console.error('❌ Erreur récupération config transport:', error)
-    return {
-      est_actif: false,
-      titre_page: 'Transport interurbain',
-      slogan: 'Voyagez en toute simplicité avec FASO TICKET',
-      image_fond_url: '',
-      devise_defaut: 'FCFA',
-      pays_defaut: 'Burkina Faso',
-      modes_paiement: ['orange_money', 'moov_money'],
-      delai_min_reservation: 30,
-      delai_annulation: 60,
-      commission_plateforme: 5
-    }
-  }
-}
+    };
+  }, { useCache: true, cacheKey: 'transport_config', cacheTtl: 300000 });
+};
 
 // =====================================================
-// FONCTIONS POUR LES PLANS (ABONNEMENTS)
+// PLANS
 // =====================================================
 
 export const getPlansForPaiement = async () => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase
       .from('plans')
       .select('*')
@@ -387,14 +506,11 @@ export const getPlansForPaiement = async () => {
 
     if (error) throw error;
     return data || [];
-  } catch (error) {
-    console.error('❌ Erreur chargement plans:', error);
-    return [];
-  }
+  }, { useCache: true, cacheKey: 'plans_paiement', cacheTtl: 300000 });
 };
 
 export const getAllPlans = async () => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase
       .from('plans')
       .select('*')
@@ -402,119 +518,11 @@ export const getAllPlans = async () => {
 
     if (error) throw error;
     return data || [];
-  } catch (error) {
-    console.error('❌ Erreur chargement plans:', error);
-    return [];
-  }
+  }, { useCache: true, cacheKey: 'all_plans', cacheTtl: 300000 });
 };
 
-export const ajouterPlan = async (plan) => {
-  try {
-    const { data, error } = await supabase
-      .from('plans')
-      .insert({
-        nom: plan.nom,
-        prix: plan.prix,
-        duree_jours: plan.duree_jours,
-        ordre: plan.ordre || 0,
-        est_actif: plan.est_actif !== undefined ? plan.est_actif : true,
-        est_visible_paiement: plan.est_visible_paiement !== undefined ? plan.est_visible_paiement : true,
-        visible_a_la_une: plan.visible_a_la_une !== undefined ? plan.visible_a_la_une : false,
-        visible_a_la_boutique: plan.visible_a_la_boutique !== undefined ? plan.visible_a_la_boutique : true,
-        evenements_max: plan.evenements_max || 2,
-        agents_max: plan.agents_max || 2,
-        codes_max: plan.codes_max || 5,
-        type_simple: plan.type_simple || true,
-        type_vip: plan.type_vip || true,
-        type_vvip: plan.type_vvip || false,
-        type_stand: plan.type_stand || false,
-        type_salon: plan.type_salon || false,
-        type_personnalise: plan.type_personnalise || false,
-        peut_creer_code_promo: plan.peut_creer_code_promo || false,
-        peut_modifier_evenement: plan.peut_modifier_evenement || false,
-        statistiques_avancees: plan.statistiques_avancees || false,
-        export_avance: plan.export_avance || false,
-        gps_bus: plan.gps_bus || false,
-        communication_interne: plan.communication_interne || false,
-        marketing: plan.marketing || false
-      })
-      .select()
-      .single();
-
-    if (error) throw error;
-    return { success: true, data };
-  } catch (error) {
-    console.error('❌ Erreur ajout plan:', error);
-    return { success: false, error: error.message };
-  }
-};
-
-export const modifierPlan = async (id, plan) => {
-  try {
-    const { error } = await supabase
-      .from('plans')
-      .update({
-        nom: plan.nom,
-        prix: plan.prix,
-        duree_jours: plan.duree_jours,
-        ordre: plan.ordre,
-        est_actif: plan.est_actif,
-        est_visible_paiement: plan.est_visible_paiement,
-        visible_a_la_une: plan.visible_a_la_une,
-        visible_a_la_boutique: plan.visible_a_la_boutique,
-        evenements_max: plan.evenements_max,
-        agents_max: plan.agents_max,
-        codes_max: plan.codes_max,
-        type_simple: plan.type_simple,
-        type_vip: plan.type_vip,
-        type_vvip: plan.type_vvip,
-        type_stand: plan.type_stand,
-        type_salon: plan.type_salon,
-        type_personnalise: plan.type_personnalise,
-        peut_creer_code_promo: plan.peut_creer_code_promo,
-        peut_modifier_evenement: plan.peut_modifier_evenement,
-        statistiques_avancees: plan.statistiques_avancees,
-        export_avance: plan.export_avance,
-        gps_bus: plan.gps_bus,
-        communication_interne: plan.communication_interne,
-        marketing: plan.marketing,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', id);
-
-    if (error) throw error;
-    return { success: true };
-  } catch (error) {
-    console.error('❌ Erreur modification plan:', error);
-    return { success: false, error: error.message };
-  }
-};
-
-export const supprimerPlan = async (id) => {
-  try {
-    await supabase
-      .from('profiles')
-      .update({ plan_id: null })
-      .eq('plan_id', id);
-
-    const { error } = await supabase
-      .from('plans')
-      .delete()
-      .eq('id', id);
-
-    if (error) throw error;
-    return { success: true };
-  } catch (error) {
-    console.error('❌ Erreur suppression plan:', error);
-    return { success: false, error: error.message };
-  }
-};
-
-// =====================================================
-// RÉCUPÉRATION DU PLAN ACTUEL
-// =====================================================
 export const getPlanActuel = async (organisateurId) => {
-  try {
+  return executeWithRetry(async () => {
     const { data: profile, error: profileError } = await supabase
       .from('profiles')
       .select('plan_id, date_expiration')
@@ -591,71 +599,62 @@ export const getPlanActuel = async (organisateurId) => {
       duree_jours: planDetails.duree_jours,
       avantages_personnalises: planDetails.avantages_personnalises || []
     };
-
-  } catch (error) {
-    console.error('❌ Erreur getPlanActuel:', error);
-    return {
-      plan_id: null,
-      plan: 'basique',
-      nom: 'Basique',
-      date_expiration: null,
-      jours_restants: 0,
-      evenements_max: 2,
-      agents_max: 2,
-      codes_max: 5,
-      visible_a_la_une: false,
-      visible_a_la_boutique: true,
-      types_tickets: ['simple', 'vip'],
-      peut_modifier_evenement: false,
-      peut_creer_code_promo: false,
-      statistiques_avancees: false,
-      export_avance: false,
-      peut_voir_dernieres_ventes: false,
-      prix: 30000,
-      duree_jours: 30,
-      avantages_personnalises: []
-    };
-  }
+  }, { useCache: true, cacheKey: `plan_${organisateurId}`, cacheTtl: 60000 });
 };
 
 // =====================================================
-// FONCTIONS POUR LA GESTION DES PLANS ET UPGRADE
+// CALCUL DU PRORATA POUR UPGRADE DE PLAN
 // =====================================================
-
 export const calculerProrataUpgrade = async (organisateurId, nouveauPlanId) => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase.rpc('calculer_prorata_upgrade', {
       p_organisateur_id: organisateurId,
       p_nouveau_plan_id: nouveauPlanId
     });
     
-    if (error) throw error;
-    return data;
-  } catch (error) {
-    console.error('❌ Erreur calcul prorata:', error);
-    return { success: false, error: error.message };
-  }
-};
-
-export const upgradePlanOrganisateur = async (organisateurId, nouveauPlanId, transactionId, montantPaye) => {
-  try {
-    const { data, error } = await supabase.rpc('upgrade_plan_organisateur', {
-      p_organisateur_id: organisateurId,
-      p_nouveau_plan_id: nouveauPlanId,
-      p_transaction_id: transactionId,
-      p_montant_paye: montantPaye
-    });
+    if (error) {
+      if (error.message?.includes('function') || error.code === 'PGRST202') {
+        const planActuel = await getPlanActuel(organisateurId);
+        const { data: nouveauPlan } = await supabase
+          .from('plans')
+          .select('*')
+          .eq('id', nouveauPlanId)
+          .single();
+        
+        if (!nouveauPlan) {
+          return { success: false, error: 'Plan non trouvé' };
+        }
+        
+        const joursRestants = planActuel.jours_restants || 0;
+        const joursTotal = planActuel.duree_jours || 30;
+        const montantDejaPaye = planActuel.prix || 0;
+        const montantNouveau = nouveauPlan.prix || 0;
+        
+        const prorataNonUtilise = Math.round((joursRestants / joursTotal) * montantDejaPaye);
+        const montantAPayer = Math.max(0, montantNouveau - prorataNonUtilise);
+        
+        return {
+          success: true,
+          montant: montantAPayer,
+          prorata: prorataNonUtilise,
+          message: `Prorata calculé: ${prorataNonUtilise.toLocaleString()} FCFA déjà payés. Reste à payer: ${montantAPayer.toLocaleString()} FCFA`,
+          plan_actuel: planActuel.nom,
+          nouveau_plan: nouveauPlan.nom,
+          jours_restants: joursRestants
+        };
+      }
+      throw error;
+    }
     
-    if (error) throw error;
     return data;
-  } catch (error) {
-    console.error('❌ Erreur upgrade plan:', error);
-    return { success: false, error: error.message };
-  }
+  });
 };
 
+// =====================================================
+// RÉACTIVER UN COMPTE ORGANISATEUR
+// =====================================================
 export const reactiverCompteOrganisateur = async (email, planId, transactionId, montantPaye) => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase.rpc('reactiver_compte_organisateur', {
       p_email: email,
       p_plan_id: planId,
@@ -663,20 +662,79 @@ export const reactiverCompteOrganisateur = async (email, planId, transactionId, 
       p_montant_paye: montantPaye
     });
     
-    if (error) throw error;
+    if (error) {
+      if (error.message?.includes('function') || error.code === 'PGRST202') {
+        const { data: profile, error: profileError } = await supabase
+          .from('profiles')
+          .select('id')
+          .eq('email', email)
+          .single();
+        
+        if (profileError) throw profileError;
+        
+        const { data: plan, error: planError } = await supabase
+          .from('plans')
+          .select('*')
+          .eq('id', planId)
+          .single();
+        
+        if (planError) throw planError;
+        
+        const dateExpiration = new Date();
+        dateExpiration.setDate(dateExpiration.getDate() + plan.duree_jours);
+        
+        const { error: updateError } = await supabase
+          .from('profiles')
+          .update({
+            plan_id: planId,
+            date_expiration: dateExpiration.toISOString(),
+            est_actif: true
+          })
+          .eq('id', profile.id);
+        
+        if (updateError) throw updateError;
+        
+        await supabase
+          .from('paiements_organisateurs')
+          .update({
+            statut: 'valide',
+            valide_le: new Date().toISOString(),
+            organisateur_id: profile.id
+          })
+          .eq('transaction_id', transactionId);
+        
+        await supabase
+          .from('abonnements_organisateurs')
+          .insert({
+            organisateur_id: profile.id,
+            plan: plan.nom.toLowerCase(),
+            date_debut: new Date().toISOString(),
+            date_fin: dateExpiration.toISOString(),
+            montant_paye: montantPaye,
+            statut: 'actif',
+            transaction_id: transactionId
+          });
+        
+        return {
+          success: true,
+          message: 'Compte réactivé avec succès',
+          date_expiration: dateExpiration.toISOString(),
+          plan_nom: plan.nom
+        };
+      }
+      throw error;
+    }
+    
     return data;
-  } catch (error) {
-    console.error('❌ Erreur réactivation:', error);
-    return { success: false, error: error.message };
-  }
+  }, { maxRetries: 3 });
 };
 
 // =====================================================
-// FONCTIONS POUR LES LIMITES
+// LIMITES
 // =====================================================
 
 export const verifierLimite = async (organisateurId, type) => {
-  try {
+  return executeWithRetry(async () => {
     const plan = await getPlanActuel(organisateurId);
     
     let actuel = 0;
@@ -728,14 +786,11 @@ export const verifierLimite = async (organisateurId, type) => {
       max,
       message: actuel >= max ? `Limite atteinte (${actuel}/${max === 999999 ? '∞' : max})` : null
     };
-  } catch (error) {
-    console.error(`❌ Erreur verifierLimite (${type}):`, error);
-    return { est_dans_limite: true, actuel: 0, max: 0 };
-  }
+  });
 };
 
 export const getNombreEvenementsActifs = async (organisateurId) => {
-  try {
+  return executeWithRetry(async () => {
     const { count, error } = await supabase
       .from('evenements')
       .select('*', { count: 'exact', head: true })
@@ -744,14 +799,11 @@ export const getNombreEvenementsActifs = async (organisateurId) => {
     
     if (error) throw error;
     return count || 0;
-  } catch (error) {
-    console.error('❌ Erreur getNombreEvenementsActifs:', error);
-    return 0;
-  }
+  });
 };
 
 export const getNombreAgentsActifs = async (organisateurId) => {
-  try {
+  return executeWithRetry(async () => {
     const { count, error } = await supabase
       .from('agents')
       .select('*', { count: 'exact', head: true })
@@ -760,14 +812,11 @@ export const getNombreAgentsActifs = async (organisateurId) => {
     
     if (error) throw error;
     return count || 0;
-  } catch (error) {
-    console.error('❌ Erreur getNombreAgentsActifs:', error);
-    return 0;
-  }
+  });
 };
 
 export const getNombreCodesGeneres = async (organisateurId) => {
-  try {
+  return executeWithRetry(async () => {
     const { count, error } = await supabase
       .from('codes')
       .select('*', { count: 'exact', head: true })
@@ -775,134 +824,112 @@ export const getNombreCodesGeneres = async (organisateurId) => {
     
     if (error) throw error;
     return count || 0;
-  } catch (error) {
-    console.error('❌ Erreur getNombreCodesGeneres:', error);
-    return 0;
-  }
+  });
 };
 
 // =====================================================
-// FONCTIONS POUR LA CONFIGURATION PAIEMENT
+// CONFIGURATION PAIEMENT
 // =====================================================
 
 export const getConfigPaiement = async () => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase
       .from('config_paiement')
       .select('*')
       .eq('id', 1)
-      .single()
+      .single();
 
-    if (error) throw error
+    if (error) throw error;
     return data || {
       numero_orange: '66987175',
       logo_url: '/logo.png',
       titre: 'BIENVENUE SUR FASOTICKET',
       slogan: 'La meilleure plateforme de billetterie en ligne'
-    }
-  } catch (error) {
-    console.error('❌ Erreur chargement config paiement:', error)
-    return {
-      numero_orange: '66987175',
-      logo_url: '/logo.png',
-      titre: 'BIENVENUE SUR FASOTICKET',
-      slogan: 'La meilleure plateforme de billetterie en ligne'
-    }
-  }
-}
+    };
+  }, { useCache: true, cacheKey: 'config_paiement', cacheTtl: 300000 });
+};
 
 export const updateConfigPaiement = async (config) => {
-  try {
+  return executeWithRetry(async () => {
     const { error } = await supabase
       .from('config_paiement')
       .update({
         numero_orange: config.numero_orange,
         logo_url: config.logo_url,
         titre: config.titre,
-        slogan: config.slogan,
-        updated_at: new Date().toISOString()
+        slogan: config.slogan
       })
-      .eq('id', 1)
+      .eq('id', 1);
 
-    if (error) throw error
-    return { success: true }
-  } catch (error) {
-    console.error('❌ Erreur mise à jour config paiement:', error)
-    return { success: false, error: error.message }
-  }
-}
+    if (error) throw error;
+    invalidateCache('config_paiement');
+    invalidateCache();
+    return { success: true };
+  });
+};
 
 // =====================================================
-// FONCTIONS POUR LES THÈMES SAISONNIERS
+// THÈMES
 // =====================================================
 
 export const getAllThemes = async () => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase
       .from('themes_saisonniers')
       .select('*')
-      .order('ordre', { ascending: true })
+      .order('ordre', { ascending: true });
 
-    if (error) throw error
-    return data || []
-  } catch (error) {
-    console.error('❌ Erreur chargement thèmes:', error)
-    return []
-  }
-}
+    if (error) throw error;
+    return data || [];
+  }, { useCache: true, cacheKey: 'all_themes', cacheTtl: 300000 });
+};
 
 export const getThemeActif = async () => {
-  try {
+  return executeWithRetry(async () => {
     const { data, error } = await supabase
       .from('themes_saisonniers')
       .select('*')
       .eq('est_actif', true)
-      .maybeSingle()
+      .maybeSingle();
 
-    if (error) throw error
-    return data
-  } catch (error) {
-    console.error('❌ Erreur chargement thème actif:', error)
-    return null
-  }
-}
+    if (error) throw error;
+    return data;
+  }, { useCache: true, cacheKey: 'theme_actif', cacheTtl: 60000 });
+};
 
 export const activerTheme = async (themeId) => {
-  try {
+  return executeWithRetry(async () => {
     const { error } = await supabase
       .from('themes_saisonniers')
-      .update({ est_actif: true, updated_at: new Date().toISOString() })
-      .eq('id', themeId)
+      .update({ est_actif: true })
+      .eq('id', themeId);
 
-    if (error) throw error
-    return { success: true }
-  } catch (error) {
-    console.error('❌ Erreur activation thème:', error)
-    return { success: false, error: error.message }
-  }
-}
+    if (error) throw error;
+    invalidateCache('theme_actif');
+    invalidateCache('all_themes');
+    return { success: true };
+  });
+};
 
 export const desactiverThemeActif = async () => {
-  try {
+  return executeWithRetry(async () => {
     const { error } = await supabase
       .from('themes_saisonniers')
-      .update({ est_actif: false, updated_at: new Date().toISOString() })
-      .eq('est_actif', true)
+      .update({ est_actif: false })
+      .eq('est_actif', true);
 
-    if (error) throw error
-    return { success: true }
-  } catch (error) {
-    console.error('❌ Erreur désactivation thème:', error)
-    return { success: false, error: error.message }
-  }
-}
+    if (error) throw error;
+    invalidateCache('theme_actif');
+    return { success: true };
+  });
+};
 
 // =====================================================
-// FONCTIONS POUR LES PARTENAIRES
+// PARTENAIRES
 // =====================================================
 
 export const updatePartenaireStatsApresCreation = async (organisateurId, dateEvent) => {
-  try {
+  return executeWithRetry(async () => {
     const { data: partenaire, error: findError } = await supabase
       .from('partenaires')
       .select('nombre_evenements, premier_evenement, dernier_evenement')
@@ -933,8 +960,7 @@ export const updatePartenaireStatsApresCreation = async (organisateurId, dateEve
       .update({
         nombre_evenements: nouveauNombre,
         premier_evenement: nouveauPremier,
-        dernier_evenement: nouveauDernier,
-        updated_at: new Date().toISOString()
+        dernier_evenement: nouveauDernier
       })
       .eq('organisateur_id', organisateurId);
 
@@ -942,15 +968,11 @@ export const updatePartenaireStatsApresCreation = async (organisateurId, dateEve
 
     console.log(`✅ Partenaire mis à jour: ${nouveauNombre} événements`);
     return { success: true };
-
-  } catch (error) {
-    console.error('❌ Erreur updatePartenaireStatsApresCreation:', error);
-    return { success: false, error: error.message };
-  }
+  });
 };
 
 export const updatePartenaireStatsApresSuppression = async (organisateurId, dateEventSupprime) => {
-  try {
+  return executeWithRetry(async () => {
     const { data: eventsRestants, error: eventsError } = await supabase
       .from('evenements')
       .select('date_event')
@@ -984,8 +1006,7 @@ export const updatePartenaireStatsApresSuppression = async (organisateurId, date
       .from('partenaires')
       .update({
         premier_evenement: nouveauPremier,
-        dernier_evenement: nouveauDernier,
-        updated_at: new Date().toISOString()
+        dernier_evenement: nouveauDernier
       })
       .eq('organisateur_id', organisateurId);
 
@@ -993,185 +1014,68 @@ export const updatePartenaireStatsApresSuppression = async (organisateurId, date
 
     console.log(`✅ Partenaire mis à jour après suppression`);
     return { success: true };
-
-  } catch (error) {
-    console.error('❌ Erreur updatePartenaireStatsApresSuppression:', error);
-    return { success: false, error: error.message };
-  }
-};
-
-export const creerPartenaire = async (organisateurId, nomStructure, email, telephone) => {
-  try {
-    const { data: existing, error: checkError } = await supabase
-      .from('partenaires')
-      .select('id')
-      .eq('organisateur_id', organisateurId)
-      .maybeSingle();
-
-    if (checkError) throw checkError;
-
-    if (existing) {
-      console.log('Partenaire déjà existant');
-      return { success: true };
-    }
-
-    const { error: insertError } = await supabase
-      .from('partenaires')
-      .insert({
-        organisateur_id: organisateurId,
-        nom_structure: nomStructure,
-        nombre_evenements: 0,
-        premier_evenement: null,
-        dernier_evenement: null,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      });
-
-    if (insertError) throw insertError;
-
-    console.log('✅ Partenaire créé:', nomStructure);
-    return { success: true };
-
-  } catch (error) {
-    console.error('❌ Erreur creerPartenaire:', error);
-    return { success: false, error: error.message };
-  }
-};
-
-export const supprimerPartenaire = async (organisateurId) => {
-  try {
-    console.log('Partenaire conservé pour historique:', organisateurId);
-    return { success: true };
-  } catch (error) {
-    console.error('❌ Erreur supprimerPartenaire:', error);
-    return { success: false, error: error.message };
-  }
+  });
 };
 
 // =====================================================
-// FONCTIONS DE VÉRIFICATION DE CONNEXION
+// PROMOTIONS
 // =====================================================
-export const checkSupabaseConnection = async (retries = 2, delay = 500) => {
-  for (let i = 0; i < retries; i++) {
-    try {
-      const { data, error } = await supabase.from('profiles').select('count').limit(1)
-      if (!error) {
-        console.log('✅ Connexion Supabase OK')
-        return true
-      }
-    } catch (error) {
-      console.warn(`Tentative ${i + 1}/${retries} échouée:`, error.message)
-      if (i < retries - 1) await new Promise(r => setTimeout(r, delay))
-    }
-  }
-  console.error('❌ Connexion Supabase échouée après plusieurs tentatives')
-  return false
-}
 
-export const handleSupabaseError = async (error, context = '', retryFn = null, retryCount = 0, maxRetries = 2) => {
-  console.error(`❌ Supabase Error (${context}):`, error)
-  
-  if (error?.message?.includes('Failed to fetch') || 
-      error?.message?.includes('NetworkError') ||
-      error?.message?.includes('timeout')) {
-    
-    if (retryFn && retryCount < maxRetries) {
-      console.log(`🔄 Tentative de reconnection ${retryCount + 1}/${maxRetries}...`)
-      const delay = 500 * Math.min(Math.pow(1.5, retryCount), 5)
-      await new Promise(r => setTimeout(r, delay))
-      return await retryFn(retryCount + 1)
-    }
-    return { 
-      data: null, 
-      error, 
-      message: 'Erreur de connexion réseau. Vérifiez votre connexion internet.',
-      willRetry: false 
-    }
-  }
-  
-  if (error?.code) {
-    switch (error.code) {
-      case 'PGRST116':
-        return { data: null, error: null, message: 'Aucune donnée trouvée' }
-      case '23505':
-        return { data: null, error, message: 'Conflit: Cette ressource existe déjà' }
-      case '42501':
-        return { data: null, error, message: 'Permission refusée' }
-      case '42P01':
-        return { data: null, error, message: 'Table introuvable' }
-      case '42703':
-        return { data: null, error, message: 'Colonne introuvable' }
-      case '23503':
-        return { data: null, error, message: 'Violation de clé étrangère' }
-      case '40001':
-        return { data: null, error, message: 'Conflit de transaction, veuillez réessayer' }
-      default:
-        break
-    }
-  }
-  
-  if (error?.message?.includes('JWT') || error?.message?.includes('token')) {
-    return { data: null, error, message: 'Session expirée, veuillez vous reconnecter' }
-  }
-  
-  return { data: null, error, message: error?.message || 'Erreur inconnue' }
-}
+export const createPromotion = async ({
+  evenement_id,
+  organisateur_id,
+  type,
+  valeur,
+  date_debut,
+  date_fin,
+  quantite_max,
+  code_promo,
+  description,
+  ticket_type_id
+}) => {
+  return executeWithRetry(async () => {
+    const { data, error } = await supabase.rpc('create_promotion', {
+      p_evenement_id: evenement_id,
+      p_organisateur_id: organisateur_id,
+      p_type: type,
+      p_valeur: valeur,
+      p_date_debut: date_debut,
+      p_date_fin: date_fin,
+      p_quantite_max: quantite_max,
+      p_code_promo: code_promo,
+      p_description: description,
+      p_ticket_type_id: ticket_type_id
+    });
+
+    if (error) throw error;
+    return data;
+  });
+};
+
+export const checkPromoCode = async (code, evenementId, ticketTypeId, prixOriginal) => {
+  return executeWithRetry(async () => {
+    const { data, error } = await supabase.rpc('check_promo_code', {
+      p_code: code,
+      p_evenement_id: evenementId,
+      p_ticket_type_id: ticketTypeId,
+      p_prix_original: prixOriginal
+    });
+
+    if (error) throw error;
+    return data;
+  });
+};
 
 // =====================================================
-// CACHE AVEC TTL COURT
+// EXPORT PAR DÉFAUT
 // =====================================================
-const queryCache = new Map()
-const CACHE_TTL = 2 * 60 * 1000
-
-export const cachedQuery = async (key, queryFn, ttl = CACHE_TTL) => {
-  const cached = queryCache.get(key)
-  if (cached && Date.now() - cached.timestamp < ttl) {
-    return cached.data
-  }
-  
-  const data = await queryFn()
-  queryCache.set(key, { data, timestamp: Date.now() })
-  return data
-}
-
-export const invalidateCache = (key = null) => {
-  if (key) {
-    queryCache.delete(key)
-  } else {
-    queryCache.clear()
-  }
-}
-
-const pendingPromises = new Map()
-
-export const debouncedQuery = async (key, queryFn, timeout = 300) => {
-  if (pendingPromises.has(key)) {
-    return pendingPromises.get(key)
-  }
-  
-  const promise = new Promise(async (resolve, reject) => {
-    try {
-      const result = await queryFn()
-      resolve(result)
-    } catch (error) {
-      reject(error)
-    } finally {
-      setTimeout(() => {
-        pendingPromises.delete(key)
-      }, timeout)
-    }
-  })
-  
-  pendingPromises.set(key, promise)
-  return promise
-}
 
 export default {
   supabase,
+  executeWithRetry,
+  invalidateCache,
   getServerTime,
   getServerTimeUTC,
-  checkSupabaseConnection,
-  handleSupabaseError,
   verifierPaiementOrganisateur,
   isCompteExpire,
   getPlanActuel,
@@ -1181,38 +1085,35 @@ export default {
   getNombreCodesGeneres,
   getPlansForPaiement,
   getAllPlans,
-  ajouterPlan,
-  modifierPlan,
-  supprimerPlan,
   getConfigPaiement,
   updateConfigPaiement,
   getAllThemes,
   getThemeActif,
   activerTheme,
   desactiverThemeActif,
-  cachedQuery,
-  invalidateCache,
-  debouncedQuery,
-  creerPartenaire,
-  updatePartenaireStatsApresCreation,
-  updatePartenaireStatsApresSuppression,
-  supprimerPartenaire,
-  calculerProrataUpgrade,
-  upgradePlanOrganisateur,
-  reactiverCompteOrganisateur,
   disableExpiredCodes,
   redeemCode,
   markTicketAsDownloaded,
-  // Réservations
+  scanTicket,
   creerCompteReservation,
   connecterClientReservation,
+  getClientProfile,
   creerReservation,
+  creerReservationsMultiples,
   getReservationsClient,
   getReservationsOrganisateur,
   acheterDepuisReservation,
   peutReserver,
   annulerReservationsExpirees,
-  // Transport
+  expirerReservationsAutomatiquement,
+  nettoyerComptesApresEvenement,
+  nettoyerTousComptesExpires,
   isTransportActive,
-  getTransportConfig
-}
+  getTransportConfig,
+  updatePartenaireStatsApresCreation,
+  updatePartenaireStatsApresSuppression,
+  createPromotion,
+  checkPromoCode,
+  calculerProrataUpgrade,
+  reactiverCompteOrganisateur
+};

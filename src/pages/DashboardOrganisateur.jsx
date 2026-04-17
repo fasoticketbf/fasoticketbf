@@ -10,7 +10,8 @@ import {
   Award, Code, Copy as CopyIcon, Check, Percent, Tag, Star,
   ChevronDown, ChevronUp, History, Archive, BarChart3, PieChart,
   AlertTriangle, Upload, Image as ImageIcon, Lock, Crown as CrownIcon,
-  BadgeCheck, CalendarClock, AlertOctagon, ShoppingCart, LayoutDashboard
+  BadgeCheck, CalendarClock, AlertOctagon, ShoppingCart, LayoutDashboard,
+  WifiOff, Menu, Home, Smartphone
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
@@ -33,7 +34,29 @@ import toast from 'react-hot-toast';
 import generateFullReportPDF from '../components/ExportVentesPDF';
 
 // =====================================================
-// FONCTION DE FORMATAGE POUR DATETIME-LOCAL
+// DÉTECTION DE L'APPAREIL
+// =====================================================
+const detectDevice = () => {
+  const ua = navigator.userAgent;
+  const isMobile = /Mobi|Android|iPhone|iPad|iPod/.test(ua);
+  const isTablet = /iPad|Android(?!.*Mobile)/.test(ua) || (window.innerWidth >= 768 && isMobile);
+  return { isMobile, isTablet };
+};
+
+const device = detectDevice();
+
+// =====================================================
+// CONFIGURATION ADAPTATIVE
+// =====================================================
+const ADAPTIVE_CONFIG = {
+  buttonMinHeight: device.isMobile ? 48 : 40,
+  tableMinWidth: device.isMobile ? 800 : 600,
+  modalWidth: device.isMobile ? '95%' : '90%',
+  maxRetries: device.isMobile ? 3 : 2
+};
+
+// =====================================================
+// FORMATAGE POUR DATETIME-LOCAL
 // =====================================================
 const formatDateForDateTimeLocal = (dateString) => {
   if (!dateString) return '';
@@ -58,9 +81,7 @@ export default function DashboardOrganisateur() {
   const { profile, signOut, initialized, plan, upgradeToPremium, isFeatureAvailable, refreshPlan } = useAuth();
   const navigate = useNavigate();
   
-  // =====================================================
-  // ÉTATS
-  // =====================================================
+  // ========== ÉTATS ==========
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
@@ -68,6 +89,10 @@ export default function DashboardOrganisateur() {
   const [serverTime, setServerTime] = useState(null);
   const [showContactModal, setShowContactModal] = useState(false);
   const [featureBlockedMessage, setFeatureBlockedMessage] = useState('');
+  const [networkError, setNetworkError] = useState(false);
+  const [isOffline, setIsOffline] = useState(!navigator.onLine);
+  const [showMobileMenu, setShowMobileMenu] = useState(false);
+  
   const [stats, setStats] = useState({
     totalVentes: 0,
     totalRevenus: 0,
@@ -84,6 +109,7 @@ export default function DashboardOrganisateur() {
     ventesSansPromo: 0,
     ventesViaCodes: 0
   });
+  
   const [evenements, setEvenements] = useState([]);
   const [evenementsPasses, setEvenementsPasses] = useState([]);
   const [ventes, setVentes] = useState([]);
@@ -170,6 +196,29 @@ export default function DashboardOrganisateur() {
   }, []);
 
   // =====================================================
+  // SURVEILLANCE RÉSEAU
+  // =====================================================
+  useEffect(() => {
+    const handleOffline = () => {
+      setNetworkError(true);
+      setIsOffline(true);
+    };
+    const handleOnline = () => {
+      setNetworkError(false);
+      setIsOffline(false);
+    };
+    
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    setIsOffline(!navigator.onLine);
+    
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, []);
+
+  // =====================================================
   // VÉRIFICATION D'EXPIRATION D'UN CODE
   // =====================================================
   const isCodeExpired = useCallback((expiresAt) => {
@@ -187,7 +236,7 @@ export default function DashboardOrganisateur() {
     try {
       const affectedRows = await disableExpiredCodes();
       if (affectedRows > 0) {
-        console.log(`📅 ${affectedRows} code(s) expiré(s) désactivé(s) dans la base`);
+        console.log(`📅 ${affectedRows} code(s) expiré(s) désactivé(s)`);
         return true;
       }
       return false;
@@ -222,9 +271,6 @@ export default function DashboardOrganisateur() {
         type_stand: false,
         type_salon: false,
         type_personnalise: false,
-        gps_bus: false,
-        communication_interne: false,
-        marketing: false,
         avantages_personnalises: []
       };
     }
@@ -270,7 +316,7 @@ export default function DashboardOrganisateur() {
     }
     
     if (exporting) {
-      toast.info('Export en cours, veuillez patienter...');
+      toast.info('Export en cours...');
       return;
     }
     
@@ -280,9 +326,8 @@ export default function DashboardOrganisateur() {
     try {
       const organisateurNom = profile?.nom_structure || profile?.nom_complet || 'Organisateur';
       await generateFullReportPDF(ventes, evenements, organisateurNom);
-      toast.success('Rapport PDF généré avec succès !', { id: loadingToast });
+      toast.success('Rapport PDF généré !', { id: loadingToast });
     } catch (error) {
-      console.error('❌ Erreur export PDF:', error);
       toast.error(`Erreur: ${error.message || 'Erreur lors de la génération'}`, { id: loadingToast });
     } finally {
       setExporting(false);
@@ -494,9 +539,18 @@ export default function DashboardOrganisateur() {
       ]);
       
       setLimites({
-        evenements: { actuel: eventsCount, max: safePlan.evenements_max === 999999 ? '∞' : (safePlan.evenements_max || 2) },
-        agents: { actuel: agentsCount, max: safePlan.agents_max === 999999 ? '∞' : (safePlan.agents_max || 2) },
-        codes: { actuel: codesCount, max: safePlan.codes_max === 999999 ? '∞' : (safePlan.codes_max || 5) }
+        evenements: { 
+          actuel: eventsCount, 
+          max: safePlan.evenements_max === 999999 ? '∞' : (safePlan.evenements_max || 2) 
+        },
+        agents: { 
+          actuel: agentsCount, 
+          max: safePlan.agents_max === 999999 ? '∞' : (safePlan.agents_max || 2) 
+        },
+        codes: { 
+          actuel: codesCount, 
+          max: safePlan.codes_max === 999999 ? '∞' : (safePlan.codes_max || 5) 
+        }
       });
     } catch (error) {
       console.error('Erreur chargement limites:', error);
@@ -507,7 +561,7 @@ export default function DashboardOrganisateur() {
     if (refreshing) return;
     
     setRefreshing(true);
-    const toastId = toast.loading('Rafraîchissement en cours...');
+    const toastId = toast.loading('Rafraîchissement...');
     
     try {
       await Promise.all([
@@ -841,7 +895,7 @@ export default function DashboardOrganisateur() {
       await new Promise(resolve => setTimeout(resolve, 200));
       
       const canvas = await html2canvas(tempDiv, {
-        scale: 2,
+        scale: device.isMobile ? 1.5 : 2,
         backgroundColor: '#000000',
         logging: false,
         allowTaint: true,
@@ -1196,7 +1250,6 @@ export default function DashboardOrganisateur() {
   useEffect(() => {
     if (!profile?.id) return;
     const checkAndRefreshCodes = () => {
-      console.log('🔄 Vérification périodique des codes expirés...');
       fetchCodes();
     };
     const interval = setInterval(checkAndRefreshCodes, 60000);
@@ -1227,20 +1280,23 @@ export default function DashboardOrganisateur() {
     }
   }, [profile?.id, initialized, fetchLimites, updateExpiration, disableExpiredCodesInDB]);
 
+  // =====================================================
+  // RENDU - CHARGEMENT
+  // =====================================================
   if (!initialized) {
     return (
       <div className="min-h-screen bg-festival-black flex items-center justify-center">
-        <Loader className="h-16 w-16 text-festival-yellow animate-spin" />
+        <Loader className="h-12 md:h-16 w-12 md:w-16 text-festival-yellow animate-spin" />
       </div>
     );
   }
 
   if (!profile && !loading) {
     return (
-      <div className="min-h-screen bg-festival-black flex items-center justify-center">
+      <div className="min-h-screen bg-festival-black flex items-center justify-center p-4">
         <div className="text-center">
-          <AlertCircle className="h-16 w-16 text-festival-red mx-auto mb-4" />
-          <h2 className="text-xl font-bold text-white mb-2">Accès non autorisé</h2>
+          <AlertCircle className="h-12 md:h-16 w-12 md:w-16 text-festival-red mx-auto mb-4" />
+          <h2 className="text-lg md:text-xl font-bold text-white mb-2">Accès non autorisé</h2>
           <p className="text-gray-400 mb-6">Vous devez être connecté pour accéder à cette page.</p>
           <button onClick={() => navigate('/login')} className="bg-festival-yellow text-festival-black px-6 py-3 rounded-lg font-bold hover:bg-yellow-400 transition">
             Se connecter
@@ -1252,11 +1308,11 @@ export default function DashboardOrganisateur() {
 
   if (error) {
     return (
-      <div className="min-h-screen bg-festival-black py-12">
+      <div className="min-h-screen bg-festival-black py-8 md:py-12">
         <div className="container mx-auto px-4 max-w-2xl">
-          <div className="bg-festival-dark rounded-xl p-8 border border-festival-red/30 text-center">
-            <AlertCircle className="h-16 w-16 text-festival-red mx-auto mb-4" />
-            <h2 className="text-2xl font-bold text-white mb-2">Erreur de chargement</h2>
+          <div className="bg-festival-dark rounded-xl p-6 md:p-8 border border-festival-red/30 text-center">
+            <AlertCircle className="h-12 md:h-16 w-12 md:w-16 text-festival-red mx-auto mb-4" />
+            <h2 className="text-xl md:text-2xl font-bold text-white mb-2">Erreur de chargement</h2>
             <p className="text-gray-400 mb-6">{error}</p>
             <button onClick={() => window.location.reload()} className="bg-festival-yellow text-festival-black px-6 py-3 rounded-lg font-bold hover:bg-yellow-400 transition">
               Réessayer
@@ -1267,13 +1323,31 @@ export default function DashboardOrganisateur() {
     );
   }
 
+  if (networkError || isOffline) {
+    return (
+      <div className="min-h-screen bg-festival-black py-8 md:py-12">
+        <div className="container mx-auto px-4 max-w-2xl">
+          <div className="bg-festival-dark rounded-xl p-6 md:p-8 border border-festival-red/30 text-center">
+            <WifiOff className="h-12 md:h-16 w-12 md:w-16 text-festival-red mx-auto mb-4" />
+            <h2 className="text-xl md:text-2xl font-bold text-white mb-2">Connexion perdue</h2>
+            <p className="text-gray-400 mb-6">Vérifiez votre connexion internet et réessayez.</p>
+            <button onClick={refreshAllData} className="bg-festival-yellow text-festival-black px-6 py-3 rounded-lg font-bold hover:bg-yellow-400 transition">
+              <RefreshCw className="h-4 w-4 inline mr-2" />
+              Réessayer
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (profile?.est_actif === false) {
     return (
-      <div className="min-h-screen bg-festival-black py-12">
+      <div className="min-h-screen bg-festival-black py-8 md:py-12">
         <div className="container mx-auto px-4 max-w-2xl">
-          <div className="bg-festival-dark rounded-xl p-8 border border-festival-red/30 text-center">
-            <AlertCircle className="h-16 w-16 text-festival-red mx-auto mb-4" />
-            <h2 className="text-2xl font-bold text-white mb-2">Compte désactivé</h2>
+          <div className="bg-festival-dark rounded-xl p-6 md:p-8 border border-festival-red/30 text-center">
+            <AlertCircle className="h-12 md:h-16 w-12 md:w-16 text-festival-red mx-auto mb-4" />
+            <h2 className="text-xl md:text-2xl font-bold text-white mb-2">Compte désactivé</h2>
             <p className="text-gray-400 mb-6">Votre compte a expiré. Veuillez contacter l'administrateur.</p>
             <button onClick={() => handleFeatureBlocked("la réactivation de votre compte")} className="bg-festival-yellow text-festival-black px-6 py-3 rounded-lg font-bold hover:bg-yellow-400 transition">
               Contacter l'administrateur
@@ -1286,52 +1360,51 @@ export default function DashboardOrganisateur() {
 
   const hasStatsAvancees = safePlan.statistiques_avancees || false;
 
+  // =====================================================
+  // RENDU PRINCIPAL
+  // =====================================================
   return (
-    <div className="min-h-screen bg-festival-black py-12">
+    <div className="min-h-screen bg-festival-black py-6 md:py-12">
       <div className="container mx-auto px-4">
         
         {/* Modal de contact pour fonctionnalités bloquées */}
         {showContactModal && (
           <div className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4">
-            <div className="bg-festival-dark rounded-xl p-6 max-w-md w-full border border-festival-gray">
+            <div className="bg-festival-dark rounded-xl p-4 md:p-6 max-w-md w-full border border-festival-gray max-h-[90vh] overflow-y-auto">
               <div className="flex justify-between items-center mb-4">
-                <h3 className="text-xl font-bold text-white flex items-center gap-2">
+                <h3 className="text-lg md:text-xl font-bold text-white flex items-center gap-2">
                   <CrownIcon className="h-5 w-5 text-festival-yellow" />
                   Fonctionnalité non disponible
                 </h3>
-                <button onClick={() => setShowContactModal(false)} className="text-gray-400 hover:text-white"><X className="h-5 w-5" /></button>
+                <button onClick={() => setShowContactModal(false)} className="text-gray-400 hover:text-white p-2">
+                  <X className="h-5 w-5" />
+                </button>
               </div>
               <div className="text-center mb-6">
-                <Lock className="h-16 w-16 text-festival-yellow mx-auto mb-4" />
-                <p className="text-gray-300 mb-4">
+                <Lock className="h-12 md:h-16 w-12 md:w-16 text-festival-yellow mx-auto mb-4" />
+                <p className="text-gray-300 mb-4 text-sm md:text-base">
                   {featureBlockedMessage || "Cette fonctionnalité"} n'est pas disponible dans votre plan actuel.
                 </p>
-                <div className="bg-festival-yellow/10 border border-festival-yellow/30 rounded-lg p-4 mb-4">
-                  <p className="text-festival-yellow font-bold">✨ Détails de votre plan actuel</p>
-                  <p className="text-sm text-gray-300 mt-1">Plan : {safePlan.nom || 'Basique'}</p>
-                  <p className="text-sm text-gray-300">Durée : {safePlan.duree_jours} jours</p>
-                  <p className="text-sm text-gray-300">Événements : {safePlan.evenements_max === 999999 ? 'Illimité' : safePlan.evenements_max}</p>
-                  <p className="text-sm text-gray-300">Agents : {safePlan.agents_max === 999999 ? 'Illimité' : safePlan.agents_max}</p>
-                  <p className="text-sm text-gray-300">Codes : {safePlan.codes_max === 999999 ? 'Illimité' : safePlan.codes_max}</p>
-                  <p className="text-sm text-gray-300">Export PDF : {safePlan.export_avance ? '✅ Inclus' : '❌ Non inclus'}</p>
-                  <p className="text-sm text-gray-300">Codes promo : {safePlan.peut_creer_code_promo ? '✅ Inclus' : '❌ Non inclus'}</p>
-                  <p className="text-sm text-gray-300">Modification événements : {safePlan.peut_modifier_evenement ? '✅ Incluse' : '❌ Non incluse'}</p>
-                  <p className="text-sm text-gray-300">Statistiques avancées : {safePlan.statistiques_avancees ? '✅ Incluses' : '❌ Non incluses'}</p>
+                <div className="bg-festival-yellow/10 border border-festival-yellow/30 rounded-lg p-3 md:p-4 mb-4">
+                  <p className="text-festival-yellow font-bold text-sm">✨ Détails de votre plan actuel</p>
+                  <p className="text-xs md:text-sm text-gray-300 mt-1">Plan : {safePlan.nom || 'Basique'}</p>
+                  <p className="text-xs md:text-sm text-gray-300">Événements : {safePlan.evenements_max === 999999 ? 'Illimité' : safePlan.evenements_max}</p>
                 </div>
-                <div className="space-y-3">
-                  <button onClick={handleWhatsAppPrincipal} className="w-full bg-green-600 hover:bg-green-700 text-white py-3 rounded-lg font-bold flex items-center justify-center gap-2 transition">
-                    <MessageCircle className="h-5 w-5" /> WhatsApp (07 396 519) - Principal
+                <div className="space-y-2 md:space-y-3">
+                  <button onClick={handleWhatsAppPrincipal} className="w-full bg-green-600 hover:bg-green-700 text-white py-2 md:py-3 rounded-lg font-bold flex items-center justify-center gap-2 transition text-sm md:text-base">
+                    <MessageCircle className="h-4 md:h-5 w-4 md:w-5" /> WhatsApp (07 396 519)
                   </button>
-                  <button onClick={handleWhatsAppSecondaire} className="w-full bg-green-600/70 hover:bg-green-700 text-white py-3 rounded-lg font-bold flex items-center justify-center gap-2 transition">
-                    <MessageCircle className="h-5 w-5" /> WhatsApp (01 765 372) - Secondaire
+                  <button onClick={handleWhatsAppSecondaire} className="w-full bg-green-600/70 hover:bg-green-700 text-white py-2 md:py-3 rounded-lg font-bold flex items-center justify-center gap-2 transition text-sm md:text-base">
+                    <MessageCircle className="h-4 md:h-5 w-4 md:w-5" /> WhatsApp (01 765 372)
                   </button>
-                  <button onClick={handleEmailContact} className="w-full bg-festival-yellow text-festival-black py-3 rounded-lg font-bold flex items-center justify-center gap-2 transition hover:bg-yellow-400">
-                    <Mail className="h-5 w-5" /> fasoticket@yahoo.com
+                  <button onClick={handleEmailContact} className="w-full bg-festival-yellow text-festival-black py-2 md:py-3 rounded-lg font-bold flex items-center justify-center gap-2 transition hover:bg-yellow-400 text-sm md:text-base">
+                    <Mail className="h-4 md:h-5 w-4 md:w-5" /> fasoticket@yahoo.com
                   </button>
                 </div>
-                <p className="text-xs text-gray-500 mt-4">L'administrateur vous contactera pour vous proposer un plan adapté.</p>
               </div>
-              <button onClick={() => setShowContactModal(false)} className="w-full border border-festival-gray text-gray-300 py-2 rounded-lg hover:bg-festival-gray transition">Fermer</button>
+              <button onClick={() => setShowContactModal(false)} className="w-full border border-festival-gray text-gray-300 py-2 rounded-lg hover:bg-festival-gray transition">
+                Fermer
+              </button>
             </div>
           </div>
         )}
@@ -1352,7 +1425,7 @@ export default function DashboardOrganisateur() {
                     <div className="flex items-center gap-2 mt-1">
                       <Clock className="h-3 w-3 text-gray-400" />
                       <span className="text-xs text-gray-400">
-                        Expire le {dateExpiration ? formatDate(dateExpiration) : 'Non définie'} • Plan: {safePlan.nom} ({safePlan.duree_jours} jours)
+                        Expire le {dateExpiration ? formatDate(dateExpiration) : 'Non définie'} • Plan: {safePlan.nom}
                       </span>
                     </div>
                   </div>
@@ -1383,114 +1456,111 @@ export default function DashboardOrganisateur() {
         )}
 
         {/* En-tête */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6 md:mb-8">
           <div>
-            <h1 className="text-3xl font-bold text-white mb-2">
+            <h1 className="text-2xl md:text-3xl font-bold text-white mb-2">
               Dashboard <span className="text-festival-yellow">{profile?.nom_structure || 'Organisateur'}</span>
             </h1>
             <div className="flex items-center gap-3 flex-wrap">
-              <p className="text-gray-400">Gérez vos événements, ventes, agents, codes et promotions</p>
+              <p className="text-gray-400 text-sm">Gérez vos événements, ventes, agents, codes et promotions</p>
               <span className="px-3 py-1 rounded-full text-xs font-bold bg-festival-yellow/20 text-festival-yellow">
-                Plan : {safePlan.nom || 'Basique'} ({safePlan.duree_jours} jours)
+                Plan : {safePlan.nom || 'Basique'}
               </span>
-              {!isPremiumPlan() && (
-                <button
-                  onClick={() => handleFeatureBlocked("le passage à un plan supérieur")}
-                  className="text-xs bg-festival-yellow/20 text-festival-yellow px-3 py-1 rounded-full hover:bg-festival-yellow/30 transition flex items-center gap-1"
-                >
-                  <CrownIcon className="h-3 w-3" /> Changer de plan
-                </button>
-              )}
             </div>
             <p className="text-xs text-gray-500 mt-1">
               🌍 Heures affichées dans votre fuseau : {userTimeZone} (UTC{userUTCOffset})
             </p>
           </div>
-          <div className="flex gap-3 flex-wrap">
+          
+          {/* Boutons d'action - Adaptés mobile */}
+          <div className="flex gap-2 md:gap-3 flex-wrap w-full md:w-auto">
             <button 
               onClick={handleExportPDF} 
               disabled={exporting}
-              className="bg-festival-dark text-festival-yellow px-4 py-3 rounded-lg border border-festival-yellow/30 hover:bg-festival-yellow/10 transition flex items-center gap-2 disabled:opacity-50"
-              title={!safePlan.export_avance ? "Fonctionnalité non disponible dans votre plan" : "Exporter les ventes et événements en PDF"}
+              className="bg-festival-dark text-festival-yellow px-3 md:px-4 py-2 md:py-3 rounded-lg border border-festival-yellow/30 hover:bg-festival-yellow/10 transition flex items-center gap-2 disabled:opacity-50 text-sm"
+              style={{ minHeight: ADAPTIVE_CONFIG.buttonMinHeight }}
+              title={!safePlan.export_avance ? "Fonctionnalité non disponible" : "Exporter les ventes et événements en PDF"}
             >
-              {exporting ? <Loader className="h-5 w-5 animate-spin" /> : <Download className="h-5 w-5" />}
+              {exporting ? <Loader className="h-4 md:h-5 w-4 md:w-5 animate-spin" /> : <Download className="h-4 md:h-5 w-4 md:w-5" />}
               <span className="hidden sm:inline">Export PDF</span>
             </button>
-            <button onClick={refreshAllData} disabled={refreshing} className="bg-festival-dark text-gray-400 p-3 rounded-lg hover:text-festival-yellow transition disabled:opacity-50">
-              {refreshing ? <Loader className="h-5 w-5 animate-spin" /> : <RefreshCw className="h-5 w-5" />}
+            <button onClick={refreshAllData} disabled={refreshing} className="bg-festival-dark text-gray-400 p-2 md:p-3 rounded-lg hover:text-festival-yellow transition disabled:opacity-50" style={{ minHeight: ADAPTIVE_CONFIG.buttonMinHeight, minWidth: ADAPTIVE_CONFIG.buttonMinHeight }}>
+              {refreshing ? <Loader className="h-4 md:h-5 w-4 md:w-5 animate-spin" /> : <RefreshCw className="h-4 md:h-5 w-4 md:w-5" />}
             </button>
-            <button onClick={handleSignOut} disabled={isLeaving} className="bg-festival-red/20 text-festival-red p-3 rounded-lg hover:bg-festival-red/30 transition">
-              {isLeaving ? <Loader className="h-5 w-5 animate-spin" /> : <LogOut className="h-5 w-5" />}
+            <button onClick={handleSignOut} disabled={isLeaving} className="bg-festival-red/20 text-festival-red p-2 md:p-3 rounded-lg hover:bg-festival-red/30 transition" style={{ minHeight: ADAPTIVE_CONFIG.buttonMinHeight, minWidth: ADAPTIVE_CONFIG.buttonMinHeight }}>
+              {isLeaving ? <Loader className="h-4 md:h-5 w-4 md:w-5 animate-spin" /> : <LogOut className="h-4 md:h-5 w-4 md:w-5" />}
             </button>
           </div>
         </div>
 
-        {/* Onglets de navigation */}
-        <div className="flex flex-wrap gap-2 mb-8 border-b border-festival-gray pb-2">
+        {/* Onglets de navigation - Adaptés mobile */}
+        <div className="flex flex-nowrap overflow-x-auto gap-1 md:gap-2 mb-6 md:mb-8 border-b border-festival-gray pb-2 hide-scrollbar">
           <button
             onClick={() => setActiveTab('dashboard')}
-            className={`px-6 py-3 rounded-lg font-medium transition flex items-center gap-2 ${
+            className={`px-3 md:px-6 py-2 md:py-3 rounded-lg font-medium transition flex items-center gap-1 md:gap-2 text-sm whitespace-nowrap ${
               activeTab === 'dashboard'
                 ? 'bg-festival-yellow text-festival-black'
                 : 'text-gray-400 hover:text-white hover:bg-festival-gray/20'
             }`}
+            style={{ minHeight: ADAPTIVE_CONFIG.buttonMinHeight }}
           >
-            <LayoutDashboard className="h-5 w-5" />
-            Dashboard
+            <LayoutDashboard className="h-4 md:h-5 w-4 md:w-5" />
+            <span className={device.isMobile ? 'hidden sm:inline' : 'inline'}>Dashboard</span>
           </button>
           <button
             onClick={() => setActiveTab('reservations')}
-            className={`px-6 py-3 rounded-lg font-medium transition flex items-center gap-2 ${
+            className={`px-3 md:px-6 py-2 md:py-3 rounded-lg font-medium transition flex items-center gap-1 md:gap-2 text-sm whitespace-nowrap ${
               activeTab === 'reservations'
                 ? 'bg-festival-yellow text-festival-black'
                 : 'text-gray-400 hover:text-white hover:bg-festival-gray/20'
             }`}
+            style={{ minHeight: ADAPTIVE_CONFIG.buttonMinHeight }}
           >
-            <ShoppingCart className="h-5 w-5" />
-            Tickets Réservés
+            <ShoppingCart className="h-4 md:h-5 w-4 md:w-5" />
+            <span className={device.isMobile ? 'hidden sm:inline' : 'inline'}>Tickets Réservés</span>
           </button>
         </div>
 
         {/* Contenu des onglets */}
         {activeTab === 'dashboard' && (
           <>
-            {/* Cartes statistiques */}
-            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4 mb-8">
-              <div className="bg-festival-dark rounded-xl p-4 border border-festival-gray hover:border-festival-yellow/50 transition">
-                <Ticket className="h-6 w-6 text-festival-yellow mb-2" />
-                <p className="text-2xl font-bold text-white">{stats.totalVentes}</p>
+            {/* Cartes statistiques - Adaptées mobile */}
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 md:gap-4 mb-6 md:mb-8">
+              <div className="bg-festival-dark rounded-xl p-3 md:p-4 border border-festival-gray hover:border-festival-yellow/50 transition">
+                <Ticket className="h-5 md:h-6 w-5 md:w-6 text-festival-yellow mb-1 md:mb-2" />
+                <p className="text-lg md:text-2xl font-bold text-white">{stats.totalVentes}</p>
                 <p className="text-xs text-gray-400">Ventes</p>
               </div>
-              <div className="bg-festival-dark rounded-xl p-4 border border-festival-gray hover:border-festival-yellow/50 transition">
-                <TrendingUp className="h-6 w-6 text-green-500 mb-2" />
-                <p className="text-2xl font-bold text-white">{stats.totalRevenus.toLocaleString()} FCFA</p>
+              <div className="bg-festival-dark rounded-xl p-3 md:p-4 border border-festival-gray hover:border-festival-yellow/50 transition">
+                <TrendingUp className="h-5 md:h-6 w-5 md:w-6 text-green-500 mb-1 md:mb-2" />
+                <p className="text-lg md:text-2xl font-bold text-white">{stats.totalRevenus.toLocaleString()} FCFA</p>
                 <p className="text-xs text-gray-400">Revenus</p>
               </div>
-              <div className="bg-festival-dark rounded-xl p-4 border border-festival-gray hover:border-festival-yellow/50 transition">
-                <Calendar className="h-6 w-6 text-blue-400 mb-2" />
-                <p className="text-2xl font-bold text-white">{stats.totalEvenements}</p>
+              <div className="bg-festival-dark rounded-xl p-3 md:p-4 border border-festival-gray hover:border-festival-yellow/50 transition">
+                <Calendar className="h-5 md:h-6 w-5 md:w-6 text-blue-400 mb-1 md:mb-2" />
+                <p className="text-lg md:text-2xl font-bold text-white">{stats.totalEvenements}</p>
                 <p className="text-xs text-gray-400">Événements actifs</p>
               </div>
-              <div className="bg-festival-dark rounded-xl p-4 border border-festival-gray hover:border-festival-yellow/50 transition">
-                <CheckCircle className="h-6 w-6 text-purple-400 mb-2" />
-                <p className="text-2xl font-bold text-white">{stats.totalScans}</p>
+              <div className="bg-festival-dark rounded-xl p-3 md:p-4 border border-festival-gray hover:border-festival-yellow/50 transition">
+                <CheckCircle className="h-5 md:h-6 w-5 md:w-6 text-purple-400 mb-1 md:mb-2" />
+                <p className="text-lg md:text-2xl font-bold text-white">{stats.totalScans}</p>
                 <p className="text-xs text-gray-400">Scans</p>
               </div>
-              <div className="bg-festival-dark rounded-xl p-4 border border-festival-gray hover:border-festival-yellow/50 transition">
-                <Users className="h-6 w-6 text-orange-400 mb-2" />
-                <p className="text-2xl font-bold text-white">{stats.totalAgents}</p>
+              <div className="bg-festival-dark rounded-xl p-3 md:p-4 border border-festival-gray hover:border-festival-yellow/50 transition">
+                <Users className="h-5 md:h-6 w-5 md:w-6 text-orange-400 mb-1 md:mb-2" />
+                <p className="text-lg md:text-2xl font-bold text-white">{stats.totalAgents}</p>
                 <p className="text-xs text-gray-400">Agents</p>
               </div>
-              <div className="bg-festival-dark rounded-xl p-4 border border-festival-gray hover:border-festival-yellow/50 transition">
-                <Code className="h-6 w-6 text-festival-yellow mb-2" />
-                <p className="text-2xl font-bold text-white">{stats.totalCodes}</p>
+              <div className="bg-festival-dark rounded-xl p-3 md:p-4 border border-festival-gray hover:border-festival-yellow/50 transition">
+                <Code className="h-5 md:h-6 w-5 md:w-6 text-festival-yellow mb-1 md:mb-2" />
+                <p className="text-lg md:text-2xl font-bold text-white">{stats.totalCodes}</p>
                 <p className="text-xs text-gray-400">Codes générés</p>
               </div>
             </div>
 
             {/* Limites d'utilisation */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-              <div className="bg-festival-dark rounded-xl p-4 border border-festival-gray">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 md:gap-4 mb-6 md:mb-8">
+              <div className="bg-festival-dark rounded-xl p-3 md:p-4 border border-festival-gray">
                 <div className="flex justify-between items-center mb-2">
                   <span className="text-gray-400 text-sm">Événements</span>
                   <span className="text-festival-yellow text-sm font-bold">{limites.evenements.actuel}/{limites.evenements.max}</span>
@@ -1499,7 +1569,7 @@ export default function DashboardOrganisateur() {
                   <div className="bg-festival-yellow h-2 rounded-full" style={{ width: `${Math.min(100, (limites.evenements.actuel / (safePlan.evenements_max === 999999 ? 100 : (safePlan.evenements_max || 2))) * 100)}%` }}></div>
                 </div>
               </div>
-              <div className="bg-festival-dark rounded-xl p-4 border border-festival-gray">
+              <div className="bg-festival-dark rounded-xl p-3 md:p-4 border border-festival-gray">
                 <div className="flex justify-between items-center mb-2">
                   <span className="text-gray-400 text-sm">Agents</span>
                   <span className="text-festival-yellow text-sm font-bold">{limites.agents.actuel}/{limites.agents.max}</span>
@@ -1508,7 +1578,7 @@ export default function DashboardOrganisateur() {
                   <div className="bg-festival-yellow h-2 rounded-full" style={{ width: `${Math.min(100, (limites.agents.actuel / (safePlan.agents_max === 999999 ? 100 : (safePlan.agents_max || 2))) * 100)}%` }}></div>
                 </div>
               </div>
-              <div className="bg-festival-dark rounded-xl p-4 border border-festival-gray">
+              <div className="bg-festival-dark rounded-xl p-3 md:p-4 border border-festival-gray">
                 <div className="flex justify-between items-center mb-2">
                   <span className="text-gray-400 text-sm">Codes générés</span>
                   <span className="text-festival-yellow text-sm font-bold">{limites.codes.actuel}/{limites.codes.max}</span>
@@ -1519,44 +1589,44 @@ export default function DashboardOrganisateur() {
               </div>
             </div>
 
-            {/* Actions rapides */}
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-4 mb-8">
-              <Link to="/scanner" className="bg-gradient-to-r from-festival-yellow to-yellow-600 text-festival-black p-4 rounded-xl hover:opacity-90 transition group">
-                <QrCode className="h-8 w-8 mx-auto mb-2 group-hover:scale-110 transition-transform" />
-                <h3 className="text-center font-bold">Scanner un ticket</h3>
-                <p className="text-center text-xs opacity-75 mt-1">Validez les entrées</p>
+            {/* Actions rapides - Adaptées mobile */}
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-2 md:gap-4 mb-6 md:mb-8">
+              <Link to="/scanner" className="bg-gradient-to-r from-festival-yellow to-yellow-600 text-festival-black p-3 md:p-4 rounded-xl hover:opacity-90 transition group">
+                <QrCode className="h-6 md:h-8 w-6 md:w-8 mx-auto mb-1 md:mb-2 group-hover:scale-110 transition-transform" />
+                <h3 className="text-center font-bold text-xs md:text-sm">Scanner</h3>
+                <p className="text-center text-xs opacity-75 hidden sm:block">Validez les entrées</p>
               </Link>
-              <button onClick={handleCreateAgent} className="bg-festival-dark border border-festival-gray p-4 rounded-xl hover:border-festival-yellow transition group">
-                <UserPlus className="h-8 w-8 text-festival-yellow mx-auto mb-2 group-hover:scale-110 transition-transform" />
-                <h3 className="text-center font-bold text-white">Gérer les agents</h3>
-                <p className="text-center text-gray-400 text-xs mt-1">Ajoutez des agents</p>
+              <button onClick={handleCreateAgent} className="bg-festival-dark border border-festival-gray p-3 md:p-4 rounded-xl hover:border-festival-yellow transition group">
+                <UserPlus className="h-6 md:h-8 w-6 md:w-8 text-festival-yellow mx-auto mb-1 md:mb-2 group-hover:scale-110 transition-transform" />
+                <h3 className="text-center font-bold text-white text-xs md:text-sm">Agents</h3>
+                <p className="text-center text-gray-400 text-xs hidden sm:block">Ajoutez des agents</p>
               </button>
-              <button onClick={handleCreateEvent} className="bg-festival-dark border border-festival-gray p-4 rounded-xl hover:border-festival-yellow transition group">
-                <PlusCircle className="h-8 w-8 text-festival-yellow mx-auto mb-2 group-hover:scale-110 transition-transform" />
-                <h3 className="text-center font-bold text-white">Nouvel événement</h3>
-                <p className="text-center text-gray-400 text-xs mt-1">Créez un événement</p>
+              <button onClick={handleCreateEvent} className="bg-festival-dark border border-festival-gray p-3 md:p-4 rounded-xl hover:border-festival-yellow transition group">
+                <PlusCircle className="h-6 md:h-8 w-6 md:w-8 text-festival-yellow mx-auto mb-1 md:mb-2 group-hover:scale-110 transition-transform" />
+                <h3 className="text-center font-bold text-white text-xs md:text-sm">Nouvel événement</h3>
+                <p className="text-center text-gray-400 text-xs hidden sm:block">Créez un événement</p>
               </button>
-              <button onClick={handleGenerateCode} className="bg-festival-dark border border-festival-gray p-4 rounded-xl hover:border-festival-yellow transition group">
-                <Award className="h-8 w-8 text-festival-yellow mx-auto mb-2 group-hover:scale-110 transition-transform" />
-                <h3 className="text-center font-bold text-white">Générer des codes</h3>
-                <p className="text-center text-gray-400 text-xs mt-1">Badges et tickets promo</p>
+              <button onClick={handleGenerateCode} className="bg-festival-dark border border-festival-gray p-3 md:p-4 rounded-xl hover:border-festival-yellow transition group">
+                <Award className="h-6 md:h-8 w-6 md:w-8 text-festival-yellow mx-auto mb-1 md:mb-2 group-hover:scale-110 transition-transform" />
+                <h3 className="text-center font-bold text-white text-xs md:text-sm">Codes</h3>
+                <p className="text-center text-gray-400 text-xs hidden sm:block">Badges et tickets promo</p>
               </button>
-              <button onClick={() => handleOpenPromotionManager(evenements[0])} disabled={evenements.length === 0} className={`bg-festival-dark border border-festival-gray p-4 rounded-xl transition group ${evenements.length === 0 ? 'opacity-50 cursor-not-allowed' : 'hover:border-festival-yellow'}`}>
-                <Percent className={`h-8 w-8 mx-auto mb-2 transition-transform group-hover:scale-110 ${evenements.length === 0 ? 'text-gray-500' : 'text-festival-yellow'}`} />
-                <h3 className="text-center font-bold text-white">Créer une promo</h3>
-                <p className="text-center text-gray-400 text-xs mt-1">Réductions et offres</p>
+              <button onClick={() => handleOpenPromotionManager(evenements[0])} disabled={evenements.length === 0} className={`bg-festival-dark border border-festival-gray p-3 md:p-4 rounded-xl transition group ${evenements.length === 0 ? 'opacity-50 cursor-not-allowed' : 'hover:border-festival-yellow'}`}>
+                <Percent className={`h-6 md:h-8 w-6 md:w-8 mx-auto mb-1 md:mb-2 transition-transform group-hover:scale-110 ${evenements.length === 0 ? 'text-gray-500' : 'text-festival-yellow'}`} />
+                <h3 className="text-center font-bold text-white text-xs md:text-sm">Promo</h3>
+                <p className="text-center text-gray-400 text-xs hidden sm:block">Réductions et offres</p>
               </button>
             </div>
 
             {/* Liste des événements à venir */}
-            <div className="bg-festival-dark rounded-xl p-6 border border-festival-gray mb-8">
+            <div className="bg-festival-dark rounded-xl p-4 md:p-6 border border-festival-gray mb-6 md:mb-8">
               <div className="flex justify-between items-center mb-4">
-                <h2 className="text-xl font-bold text-white">Vos événements à venir</h2>
+                <h2 className="text-lg md:text-xl font-bold text-white">Vos événements à venir</h2>
                 <span className="text-sm text-gray-400">{evenements.length}/{safePlan.evenements_max === 999999 ? '∞' : (safePlan.evenements_max || 2)} événement(s)</span>
               </div>
               {evenements.length === 0 ? (
-                <div className="text-center py-12">
-                  <Calendar className="h-12 w-12 text-gray-500 mx-auto mb-4" />
+                <div className="text-center py-8 md:py-12">
+                  <Calendar className="h-10 md:h-12 w-10 md:w-12 text-gray-500 mx-auto mb-4" />
                   <p className="text-gray-400 mb-4">Vous n'avez pas encore créé d'événement</p>
                   <button onClick={handleCreateEvent} className="bg-festival-yellow text-festival-black px-6 py-2 rounded-lg font-bold hover:bg-yellow-400 transition inline-block">
                     Créer mon premier événement
@@ -1570,23 +1640,23 @@ export default function DashboardOrganisateur() {
                       <div key={event.id} className="flex flex-col rounded-lg border transition-all hover:shadow-lg bg-festival-black border-festival-gray hover:border-festival-yellow">
                         <div className="flex flex-col md:flex-row md:items-center justify-between p-4">
                           <div className="flex items-center gap-4 mb-3 md:mb-0">
-                            <img src={event.affiche_url} alt={event.nom} className="w-16 h-16 object-cover rounded-lg" onError={(e) => { e.target.onerror = null; e.target.src = 'https://via.placeholder.com/64?text=+'; }} />
+                            <img src={event.affiche_url} alt={event.nom} className="w-12 md:w-16 h-12 md:h-16 object-cover rounded-lg" onError={(e) => { e.target.onerror = null; e.target.src = 'https://via.placeholder.com/64?text=+'; }} />
                             <div>
-                              <h3 className="font-bold text-white">{event.nom}</h3>
-                              <p className="text-sm text-gray-400">{formatFullDate(event.date_event)} • {event.lieu}</p>
+                              <h3 className="font-bold text-white text-sm md:text-base">{event.nom}</h3>
+                              <p className="text-xs md:text-sm text-gray-400">{formatFullDate(event.date_event)} • {event.lieu}</p>
                             </div>
                           </div>
-                          <div className="flex items-center gap-3">
-                            <Link to={`/ticket/${event.id}`} className="p-2 text-festival-yellow hover:text-yellow-400 transition"><Eye className="h-5 w-5" /></Link>
-                            <button onClick={() => handleLoadEventForEdit(event)} className="p-2 text-blue-500 hover:text-blue-400 transition" title={!safePlan.peut_modifier_evenement ? "Fonctionnalité non disponible dans votre plan" : "Modifier l'événement"}>
-                              <Edit className="h-5 w-5" />
+                          <div className="flex items-center gap-2 md:gap-3">
+                            <Link to={`/ticket/${event.id}`} className="p-2 text-festival-yellow hover:text-yellow-400 transition"><Eye className="h-4 md:h-5 w-4 md:w-5" /></Link>
+                            <button onClick={() => handleLoadEventForEdit(event)} className="p-2 text-blue-500 hover:text-blue-400 transition" title={!safePlan.peut_modifier_evenement ? "Fonctionnalité non disponible" : "Modifier"}>
+                              <Edit className="h-4 md:h-5 w-4 md:w-5" />
                             </button>
-                            <button onClick={() => handleOpenPromotionManager(event)} className="p-2 text-green-500 hover:text-green-400 transition" title={!safePlan.peut_creer_code_promo ? "Fonctionnalité non disponible dans votre plan" : "Gérer les promotions"}>
-                              <Percent className="h-5 w-5" />
+                            <button onClick={() => handleOpenPromotionManager(event)} className="p-2 text-green-500 hover:text-green-400 transition" title={!safePlan.peut_creer_code_promo ? "Fonctionnalité non disponible" : "Gérer les promotions"}>
+                              <Percent className="h-4 md:h-5 w-4 md:w-5" />
                             </button>
-                            <button onClick={() => toggleEventExpand(event.id)} className="p-2 text-gray-400 hover:text-festival-yellow transition"><ChevronDown className="h-5 w-5" /></button>
+                            <button onClick={() => toggleEventExpand(event.id)} className="p-2 text-gray-400 hover:text-festival-yellow transition"><ChevronDown className="h-4 md:h-5 w-4 md:w-5" /></button>
                             <button onClick={() => handleDeleteEvent(event.id, event.nom, event.date_event)} disabled={deletingEvent === event.id} className="p-2 text-festival-red hover:text-red-400 transition disabled:opacity-50">
-                              {deletingEvent === event.id ? <Loader className="h-5 w-5 animate-spin" /> : <Trash2 className="h-5 w-5" />}
+                              {deletingEvent === event.id ? <Loader className="h-4 md:h-5 w-4 md:w-5 animate-spin" /> : <Trash2 className="h-4 md:h-5 w-4 md:w-5" />}
                             </button>
                           </div>
                         </div>
@@ -1604,19 +1674,13 @@ export default function DashboardOrganisateur() {
             </div>
 
             {/* Section des codes générés */}
-            <div className="bg-festival-dark rounded-xl p-6 border border-festival-gray mb-8">
-              <div className="flex justify-between items-center mb-4">
-                <h2 className="text-xl font-bold text-white flex items-center gap-2">
+            <div className="bg-festival-dark rounded-xl p-4 md:p-6 border border-festival-gray mb-6 md:mb-8">
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4">
+                <h2 className="text-lg md:text-xl font-bold text-white flex items-center gap-2">
                   <Code className="h-5 w-5 text-festival-yellow" />
                   Codes générés ({stats.totalCodes} codes)
-                  {stats.totalCodesExpired > 0 && (
-                    <span className="text-xs bg-red-500/20 text-red-400 px-2 py-0.5 rounded-full">{stats.totalCodesExpired} expirés</span>
-                  )}
-                  {stats.totalCodesUsed > 0 && (
-                    <span className="text-xs bg-gray-500/20 text-gray-400 px-2 py-0.5 rounded-full">{stats.totalCodesUsed} utilisés</span>
-                  )}
                 </h2>
-                <button onClick={handleGenerateCode} className="bg-festival-yellow text-festival-black px-4 py-2 rounded-lg font-bold text-sm hover:bg-yellow-400 transition flex items-center gap-2">
+                <button onClick={handleGenerateCode} className="bg-festival-yellow text-festival-black px-4 py-2 rounded-lg font-bold text-sm hover:bg-yellow-400 transition flex items-center gap-2" style={{ minHeight: ADAPTIVE_CONFIG.buttonMinHeight }}>
                   <PlusCircle className="h-4 w-4" /> Générer un code
                 </button>
               </div>
@@ -1625,7 +1689,7 @@ export default function DashboardOrganisateur() {
                 <div className="text-center py-8"><Loader className="h-8 w-8 text-festival-yellow animate-spin mx-auto" /></div>
               ) : codes.length === 0 ? (
                 <div className="text-center py-8">
-                  <Code className="h-12 w-12 text-gray-500 mx-auto mb-3" />
+                  <Code className="h-10 md:h-12 w-10 md:w-12 text-gray-500 mx-auto mb-3" />
                   <p className="text-gray-400">Aucun code généré</p>
                   <button onClick={handleGenerateCode} className="mt-3 text-festival-yellow text-sm hover:underline">Générer mon premier code</button>
                 </div>
@@ -1638,7 +1702,7 @@ export default function DashboardOrganisateur() {
                     const usedCount = code.utilisations_max - code.utilisations_restantes;
                     
                     return (
-                      <div key={code.id} className={`flex flex-col md:flex-row md:items-center justify-between p-4 bg-festival-black rounded-lg border transition ${isActive ? 'border-festival-gray hover:border-festival-yellow/50' : isExpired ? 'border-red-500/30 bg-red-500/5' : 'border-gray-500/30 bg-gray-500/5'}`}>
+                      <div key={code.id} className={`flex flex-col md:flex-row md:items-center justify-between p-3 md:p-4 bg-festival-black rounded-lg border transition ${isActive ? 'border-festival-gray hover:border-festival-yellow/50' : isExpired ? 'border-red-500/30 bg-red-500/5' : 'border-gray-500/30 bg-gray-500/5'}`}>
                         <div className="flex-1 mb-3 md:mb-0">
                           <div className="flex items-center gap-2 flex-wrap mb-2">
                             {code.type === 'badge' ? <Award className="h-4 w-4 text-purple-400" /> : <Ticket className="h-4 w-4 text-orange-400" />}
@@ -1655,12 +1719,7 @@ export default function DashboardOrganisateur() {
                           <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
                             {code.role && <span>Rôle: {code.role}</span>}
                             <span>Utilisations: {usedCount}/{code.utilisations_max}</span>
-                            {code.expires_at && (
-                              <span className={isExpired ? 'text-red-400 font-bold' : ''}>
-                                Expire le: {formatDate(code.expires_at)}
-                                {isExpired && ' (EXPIRÉ)'}
-                              </span>
-                            )}
+                            {code.expires_at && <span className={isExpired ? 'text-red-400 font-bold' : ''}>Expire le: {formatDate(code.expires_at)}</span>}
                             <span>Créé le: {formatDate(code.created_at)}</span>
                           </div>
                         </div>
@@ -1687,9 +1746,9 @@ export default function DashboardOrganisateur() {
             </div>
 
             {/* Section Dernières ventes */}
-            <div className="bg-festival-dark rounded-xl p-6 border border-festival-gray mb-8">
+            <div className="bg-festival-dark rounded-xl p-4 md:p-6 border border-festival-gray mb-6 md:mb-8">
               <div className="flex justify-between items-center mb-4">
-                <h2 className="text-xl font-bold text-white">Dernières ventes</h2>
+                <h2 className="text-lg md:text-xl font-bold text-white">Dernières ventes</h2>
                 {!hasStatsAvancees && (
                   <span className="text-xs bg-festival-yellow/20 text-festival-yellow px-3 py-1 rounded-full flex items-center gap-1 cursor-pointer" onClick={() => handleFeatureBlocked("les statistiques avancées")}>
                     <Lock className="h-3 w-3" /> Verrouillé
@@ -1705,37 +1764,37 @@ export default function DashboardOrganisateur() {
               
               {!hasStatsAvancees ? (
                 <div className="text-center py-8">
-                  <Lock className="h-12 w-12 text-gray-500 mx-auto mb-3" />
+                  <Lock className="h-10 md:h-12 w-10 md:w-12 text-gray-500 mx-auto mb-3" />
                   <h3 className="text-lg font-bold text-white mb-2">Détails des ventes verrouillés</h3>
-                  <p className="text-gray-400 mb-4">Les détails complets de vos ventes sont disponibles uniquement avec les statistiques avancées. Vous avez actuellement {stats.totalVentes} vente(s) au total.</p>
+                  <p className="text-gray-400 mb-4">Les détails complets de vos ventes sont disponibles uniquement avec les statistiques avancées.</p>
                   <button onClick={() => handleFeatureBlocked("les statistiques avancées")} className="bg-festival-yellow text-festival-black px-6 py-2 rounded-lg font-bold hover:bg-yellow-400 transition">
                     Contacter l'administrateur
                   </button>
                 </div>
               ) : ventes.length === 0 ? (
                 <div className="text-center py-8">
-                  <Ticket className="h-12 w-12 text-gray-500 mx-auto mb-4" />
+                  <Ticket className="h-10 md:h-12 w-10 md:w-12 text-gray-500 mx-auto mb-4" />
                   <p className="text-gray-400">Aucune vente pour le moment</p>
                 </div>
               ) : (
                 <>
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[1200px]">
+                    <table className="w-full min-w-[1000px] md:min-w-full">
                       <thead>
                         <tr className="text-left text-gray-400 border-b border-festival-gray">
-                          <th className="pb-3">Date</th>
-                          <th className="pb-3">Acheteur</th>
-                          <th className="pb-3">WhatsApp</th>
-                          <th className="pb-3">Événement</th>
-                          <th className="pb-3">Type</th>
-                          <th className="pb-3">Montant</th>
-                          <th className="pb-3">Statut</th>
-                          <th className="pb-3">Téléchargé</th>
-                          <th className="pb-3">Actions</th>
+                          <th className="pb-3 text-sm">Date</th>
+                          <th className="pb-3 text-sm">Acheteur</th>
+                          <th className="pb-3 text-sm">WhatsApp</th>
+                          <th className="pb-3 text-sm">Événement</th>
+                          <th className="pb-3 text-sm">Type</th>
+                          <th className="pb-3 text-sm">Montant</th>
+                          <th className="pb-3 text-sm">Statut</th>
+                          <th className="pb-3 text-sm">Téléchargé</th>
+                          <th className="pb-3 text-sm">Actions</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {ventes.map((vente) => {
+                        {ventes.slice(0, device.isMobile ? 10 : 20).map((vente) => {
                           const event = evenements.find(e => e.id === vente.evenement_id) || evenementsPasses.find(e => e.id === vente.evenement_id);
                           const ticketLink = `${window.location.origin}/verify/${vente.id}`;
                           return (
@@ -1808,10 +1867,12 @@ export default function DashboardOrganisateur() {
         {/* Modal d'édition d'événement */}
         {showEditModal && editingEvent && (
           <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 overflow-y-auto">
-            <div className="bg-festival-dark rounded-xl p-6 w-full max-w-5xl max-h-[90vh] overflow-y-auto border border-festival-gray">
+            <div className="bg-festival-dark rounded-xl p-4 md:p-6 w-full max-w-5xl max-h-[90vh] overflow-y-auto border border-festival-gray">
               <div className="flex justify-between items-center mb-4 sticky top-0 bg-festival-dark pb-4 border-b border-festival-gray">
-                <h2 className="text-2xl font-bold text-white">Modifier : {editingEvent.nom}</h2>
-                <button onClick={() => { setShowEditModal(false); setEditingEvent(null); setEditTicketTypes([]); }} className="text-gray-400 hover:text-white"><X className="h-6 w-6" /></button>
+                <h2 className="text-xl md:text-2xl font-bold text-white">Modifier : {editingEvent.nom}</h2>
+                <button onClick={() => { setShowEditModal(false); setEditingEvent(null); setEditTicketTypes([]); }} className="text-gray-400 hover:text-white p-2">
+                  <X className="h-5 md:h-6 w-5 md:w-6" />
+                </button>
               </div>
 
               <div className="mb-6">

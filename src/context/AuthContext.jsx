@@ -1,5 +1,5 @@
 import React, { createContext, useState, useEffect, useContext, useRef, useCallback } from 'react';
-import { supabase, getPlanActuel, isCompteExpire } from '../lib/supabase';
+import { supabase, getPlanActuel, isCompteExpire, executeWithRetry } from '../lib/supabase';
 import toast from 'react-hot-toast';
 
 const AuthContext = createContext({});
@@ -13,6 +13,7 @@ export const useAuth = () => {
 };
 
 export const AuthProvider = ({ children }) => {
+  // ========== ÉTATS ==========
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(null);
   const [plan, setPlan] = useState(null);
@@ -22,29 +23,119 @@ export const AuthProvider = ({ children }) => {
   const [sessionExpired, setSessionExpired] = useState(false);
   const [authError, setAuthError] = useState(null);
   const [compteExpire, setCompteExpire] = useState(false);
+  const [isOffline, setIsOffline] = useState(!navigator.onLine);
+  const [connectionQuality, setConnectionQuality] = useState('unknown');
   
+  // ========== REFS ==========
   const refreshIntervalRef = useRef(null);
   const inactivityTimeoutRef = useRef(null);
   const lastActivityRef = useRef(Date.now());
   const initDoneRef = useRef(false);
   const profileSubscriptionRef = useRef(null);
   const signOutInProgress = useRef(false);
+  const sessionRefreshTimeoutRef = useRef(null);
+  const mountedRef = useRef(true);
+  const connectionCheckIntervalRef = useRef(null);
+  const tokenRefreshRetryRef = useRef(0);
 
   // =====================================================
-  // FONCTION POUR RAFRAÎCHIR LE PLAN EN TEMPS RÉEL
+  // DÉTECTION DE LA QUALITÉ DE CONNEXION
+  // =====================================================
+  const checkConnectionQuality = useCallback(async () => {
+    if (!navigator.onLine) {
+      setConnectionQuality('offline');
+      return;
+    }
+    
+    const startTime = performance.now();
+    
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3000);
+      
+      const response = await fetch('/favicon.ico', {
+        method: 'HEAD',
+        cache: 'no-store',
+        signal: controller.signal
+      });
+      
+      clearTimeout(timeoutId);
+      
+      const latency = performance.now() - startTime;
+      
+      if (latency < 300) setConnectionQuality('excellent');
+      else if (latency < 800) setConnectionQuality('good');
+      else if (latency < 2000) setConnectionQuality('fair');
+      else setConnectionQuality('slow');
+      
+    } catch (error) {
+      setConnectionQuality('unstable');
+    }
+  }, []);
+
+  // =====================================================
+  // NETTOYAGE COMPLET
+  // =====================================================
+  useEffect(() => {
+    mountedRef.current = true;
+    
+    const handleOffline = () => {
+      setIsOffline(true);
+      setNetworkError(true);
+      setConnectionQuality('offline');
+    };
+    
+    const handleOnline = () => {
+      setIsOffline(false);
+      setNetworkError(false);
+      checkConnectionQuality();
+      if (user) {
+        refreshSession();
+      }
+    };
+    
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    
+    // Vérification périodique de la connexion
+    connectionCheckIntervalRef.current = setInterval(() => {
+      if (navigator.onLine) {
+        checkConnectionQuality();
+      }
+      setIsOffline(!navigator.onLine);
+    }, 30000);
+    
+    return () => {
+      mountedRef.current = false;
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+      if (refreshIntervalRef.current) clearInterval(refreshIntervalRef.current);
+      if (inactivityTimeoutRef.current) clearInterval(inactivityTimeoutRef.current);
+      if (connectionCheckIntervalRef.current) clearInterval(connectionCheckIntervalRef.current);
+      if (sessionRefreshTimeoutRef.current) clearTimeout(sessionRefreshTimeoutRef.current);
+      if (profileSubscriptionRef.current) profileSubscriptionRef.current.unsubscribe();
+    };
+  }, [user, checkConnectionQuality]);
+
+  // =====================================================
+  // RAFRAÎCHIR LE PLAN
   // =====================================================
   const refreshPlan = useCallback(async () => {
     if (!user?.id || profile?.role !== 'organisateur') return null;
     
     try {
-      console.log('🔄 Rafraîchissement du plan pour:', user.id);
-      const newPlan = await getPlanActuel(user.id);
+      const newPlan = await executeWithRetry(
+        async () => await getPlanActuel(user.id),
+        { maxRetries: 2, useCache: false }
+      );
       setPlan(newPlan);
       
-      const expire = await isCompteExpire(user.id);
+      const expire = await executeWithRetry(
+        async () => await isCompteExpire(user.id),
+        { maxRetries: 2 }
+      );
       setCompteExpire(expire);
       
-      console.log('✅ Plan mis à jour:', newPlan);
       return newPlan;
     } catch (error) {
       console.error('❌ Erreur rafraîchissement plan:', error);
@@ -53,7 +144,7 @@ export const AuthProvider = ({ children }) => {
   }, [user?.id, profile?.role]);
 
   // =====================================================
-  // RENOUVELER LE COMPTE - CONTACT ADMIN
+  // RENOUVELER LE COMPTE
   // =====================================================
   const renouvelerCompte = useCallback(() => {
     toast.error('Pour réactiver votre compte, veuillez contacter l\'administrateur via WhatsApp au 07 396 519', { duration: 8000 });
@@ -61,22 +152,11 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   // =====================================================
-  // UPGRADE VERS UN PLAN SUPÉRIEUR - CONTACT ADMIN
+  // UPGRADE VERS UN PLAN SUPÉRIEUR
   // =====================================================
   const upgradeToPremium = useCallback(() => {
     toast.info('Pour changer de plan, veuillez contacter l\'administrateur via WhatsApp au 07 396 519', { duration: 8000 });
     window.open('https://wa.me/22607396519', '_blank');
-  }, []);
-
-  // =====================================================
-  // NETTOYAGE
-  // =====================================================
-  useEffect(() => {
-    return () => {
-      if (refreshIntervalRef.current) clearInterval(refreshIntervalRef.current);
-      if (inactivityTimeoutRef.current) clearInterval(inactivityTimeoutRef.current);
-      if (profileSubscriptionRef.current) profileSubscriptionRef.current.unsubscribe();
-    };
   }, []);
 
   // =====================================================
@@ -88,7 +168,7 @@ export const AuthProvider = ({ children }) => {
 
   const checkInactivity = useCallback(() => {
     const inactiveTime = Date.now() - lastActivityRef.current;
-    if (inactiveTime > 300000 && user) {
+    if (inactiveTime > 1800000 && user) {
       console.log('⏰ Inactivité détectée, déconnexion automatique');
       signOut();
     }
@@ -107,37 +187,63 @@ export const AuthProvider = ({ children }) => {
   }, [resetInactivityTimer, checkInactivity]);
 
   // =====================================================
-  // RAFRAÎCHISSEMENT AUTOMATIQUE DE LA SESSION
+  // RAFRAÎCHISSEMENT DE LA SESSION
   // =====================================================
+  const refreshSession = useCallback(async () => {
+    if (!navigator.onLine) return false;
+    
+    try {
+      const { data, error } = await supabase.auth.refreshSession();
+      if (error) throw error;
+      
+      if (data.session?.user) {
+        setUser(data.session.user);
+        setSessionExpired(false);
+        tokenRefreshRetryRef.current = 0;
+        return true;
+      }
+      return false;
+    } catch (error) {
+      console.error('Erreur rafraîchissement session:', error);
+      
+      if (error.message?.includes('network') || error.message?.includes('fetch')) {
+        setNetworkError(true);
+      }
+      
+      tokenRefreshRetryRef.current += 1;
+      
+      if (tokenRefreshRetryRef.current < 3) {
+        sessionRefreshTimeoutRef.current = setTimeout(() => {
+          refreshSession();
+        }, 2000 * tokenRefreshRetryRef.current);
+      } else {
+        setSessionExpired(true);
+        toast.error('Session expirée, veuillez vous reconnecter');
+      }
+      
+      return false;
+    }
+  }, []);
+
   const setupAutoRefresh = useCallback(() => {
     if (refreshIntervalRef.current) clearInterval(refreshIntervalRef.current);
     
     refreshIntervalRef.current = setInterval(async () => {
-      try {
-        const { data, error } = await supabase.auth.refreshSession();
-        if (error) throw error;
-        
-        if (data.session?.user) {
-          setUser(data.session.user);
-          setSessionExpired(false);
-          console.log('🔄 Session rafraîchie');
-        } else if (user) {
-          setSessionExpired(true);
-          toast.error('Session expirée, veuillez vous reconnecter');
-        }
-      } catch (error) {
-        console.error('Erreur rafraîchissement:', error);
-      }
+      if (!navigator.onLine) return;
+      await refreshSession();
     }, 4 * 60 * 1000);
-  }, [user]);
+  }, [refreshSession]);
 
   // =====================================================
-  // CHARGEMENT DU PLAN DE L'ORGANISATEUR
+  // CHARGEMENT DU PLAN
   // =====================================================
   const loadPlan = useCallback(async (userId, userRole) => {
     if (userRole === 'organisateur' && userId) {
       try {
-        const planData = await getPlanActuel(userId);
+        const planData = await executeWithRetry(
+          async () => await getPlanActuel(userId),
+          { maxRetries: 3, baseDelay: 1000 }
+        );
         setPlan(planData);
         return planData;
       } catch (error) {
@@ -150,71 +256,79 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   // =====================================================
-  // VÉRIFICATION SI LE COMPTE ORGANISATEUR EST EXPIRÉ
+  // VÉRIFICATION EXPIRATION COMPTE
   // =====================================================
   const verifierExpirationCompte = useCallback(async (profil) => {
     if (profil?.role === 'organisateur' && profil?.id) {
-      const expire = await isCompteExpire(profil.id);
-      setCompteExpire(expire);
-      return expire;
+      try {
+        const expire = await executeWithRetry(
+          async () => await isCompteExpire(profil.id),
+          { maxRetries: 2 }
+        );
+        setCompteExpire(expire);
+        return expire;
+      } catch (error) {
+        console.error('Erreur vérification expiration:', error);
+      }
     }
     setCompteExpire(false);
     return false;
   }, []);
 
   // =====================================================
-  // CHARGEMENT DU PROFIL (CORRIGÉ - AGENTS SÉPARÉS)
+  // CHARGEMENT DU PROFIL
   // =====================================================
   const loadProfile = useCallback(async (userId) => {
     if (!userId) return null;
     
     try {
-      // 1. D'abord, chercher dans la table profiles (admin et organisateurs)
-      const { data: profileData, error: profileError } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .maybeSingle();
+      const result = await executeWithRetry(async () => {
+        const { data: profileData, error: profileError } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', userId)
+          .maybeSingle();
+        
+        if (profileError) throw profileError;
+        
+        if (profileData) {
+          return { type: 'profile', data: profileData };
+        }
+        
+        const { data: agentData, error: agentError } = await supabase
+          .from('agents')
+          .select('*')
+          .eq('id', userId)
+          .maybeSingle();
+        
+        if (agentError) throw agentError;
+        
+        if (agentData) {
+          return { 
+            type: 'agent', 
+            data: {
+              id: agentData.id,
+              email: agentData.email,
+              role: 'agent',
+              nom_complet: agentData.nom_complet,
+              est_actif: agentData.est_actif,
+              created_at: agentData.created_at,
+              organisateur_id: agentData.organisateur_id,
+              total_scans: agentData.total_scans || 0,
+              last_scan_at: agentData.last_scan_at
+            }
+          };
+        }
+        
+        return null;
+      }, { maxRetries: 3 });
       
-      if (profileError) {
-        console.error('Erreur chargement profile:', profileError);
+      if (result) {
+        await verifierExpirationCompte(result.data);
+        await loadPlan(userId, result.data.role);
+        return result.data;
       }
       
-      if (profileData) {
-        console.log('✅ Profil chargé depuis profiles:', profileData.role);
-        await verifierExpirationCompte(profileData);
-        await loadPlan(userId, profileData.role);
-        return profileData;
-      }
-      
-      // 2. Ensuite, chercher dans la table agents
-      const { data: agentData, error: agentError } = await supabase
-        .from('agents')
-        .select('*')
-        .eq('id', userId)
-        .maybeSingle();
-      
-      if (agentError) {
-        console.error('Erreur chargement agent:', agentError);
-      }
-      
-      if (agentData) {
-        console.log('✅ Agent chargé depuis agents');
-        return {
-          id: agentData.id,
-          email: agentData.email,
-          role: 'agent',
-          nom_complet: agentData.nom_complet,
-          est_actif: agentData.est_actif,
-          created_at: agentData.created_at,
-          organisateur_id: agentData.organisateur_id,
-          total_scans: agentData.total_scans || 0,
-          last_scan_at: agentData.last_scan_at
-        };
-      }
-      
-      // 3. Aucun profil trouvé
-      console.warn('⚠️ Aucun profil trouvé pour l\'utilisateur:', userId);
       return null;
       
     } catch (error) {
@@ -224,7 +338,7 @@ export const AuthProvider = ({ children }) => {
   }, [verifierExpirationCompte, loadPlan]);
 
   // =====================================================
-  // MISE EN PLACE DE L'ÉCOUTE DES CHANGEMENTS DE PROFIL
+  // ÉCOUTE DES CHANGEMENTS DE PROFIL
   // =====================================================
   const setupProfileRealtimeSubscription = useCallback(() => {
     if (!user?.id) return;
@@ -233,9 +347,6 @@ export const AuthProvider = ({ children }) => {
       profileSubscriptionRef.current.unsubscribe();
     }
     
-    console.log('📡 Mise en place de l\'écoute des changements de profil pour:', user.id);
-    
-    // Écouter les changements sur la table profiles
     profileSubscriptionRef.current = supabase
       .channel(`profile-changes-${user.id}`)
       .on(
@@ -247,57 +358,41 @@ export const AuthProvider = ({ children }) => {
           filter: `id=eq.${user.id}`
         },
         async (payload) => {
-          console.log('🔄 Changement détecté sur le profil:', payload);
-          
           if (payload.new) {
             setProfile(prev => ({ ...prev, ...payload.new }));
           }
           
           if (payload.new?.plan_id !== payload.old?.plan_id) {
-            console.log('🔄 Le plan a changé, mise à jour en temps réel...');
             const newPlan = await refreshPlan();
-            
             if (newPlan && newPlan.nom !== 'Basique') {
               toast.success(`✨ Votre compte a été mis à jour vers le plan ${newPlan.nom} !`, { duration: 5000 });
             }
           }
           
           if (payload.new?.date_expiration !== payload.old?.date_expiration) {
-            console.log('🔄 La date d\'expiration a changé, mise à jour...');
             await refreshPlan();
           }
         }
       )
-      .subscribe((status) => {
-        console.log('📡 Statut de la souscription profil:', status);
-      });
+      .subscribe();
   }, [user?.id, refreshPlan]);
 
   // =====================================================
-  // VÉRIFIER SI UNE FONCTIONNALITÉ EST DISPONIBLE
+  // VÉRIFIER DISPONIBILITÉ FONCTIONNALITÉ
   // =====================================================
   const isFeatureAvailable = useCallback((feature) => {
     if (!plan) return false;
     
     switch (feature) {
-      case 'modifier_evenement':
-        return plan.peut_modifier_evenement;
-      case 'creer_code_promo':
-        return plan.peut_creer_code_promo;
-      case 'voir_dernieres_ventes':
-        return plan.statistiques_avancees;
-      case 'export_pdf':
-        return plan.export_avance;
-      case 'type_ticket_personnalise':
-        return plan.types_tickets?.includes('personnalise');
-      case 'type_ticket_vvip':
-        return plan.types_tickets?.includes('vvip');
-      case 'type_ticket_stand':
-        return plan.types_tickets?.includes('stand');
-      case 'type_ticket_salon':
-        return plan.types_tickets?.includes('salon');
-      default:
-        return true;
+      case 'modifier_evenement': return plan.peut_modifier_evenement;
+      case 'creer_code_promo': return plan.peut_creer_code_promo;
+      case 'voir_dernieres_ventes': return plan.statistiques_avancees;
+      case 'export_pdf': return plan.export_avance;
+      case 'type_ticket_personnalise': return plan.types_tickets?.includes('personnalise');
+      case 'type_ticket_vvip': return plan.types_tickets?.includes('vvip');
+      case 'type_ticket_stand': return plan.types_tickets?.includes('stand');
+      case 'type_ticket_salon': return plan.types_tickets?.includes('salon');
+      default: return true;
     }
   }, [plan]);
 
@@ -310,14 +405,11 @@ export const AuthProvider = ({ children }) => {
 
     const initAuth = async () => {
       try {
-        console.log('🚀 Initialisation Auth...');
-        
         const { data: { session }, error: sessionError } = await supabase.auth.getSession();
         
         if (sessionError) throw sessionError;
         
         if (session?.user) {
-          console.log('📱 Utilisateur connecté:', session.user.email);
           setUser(session.user);
           resetInactivityTimer();
           
@@ -327,17 +419,20 @@ export const AuthProvider = ({ children }) => {
           }
           
           setupAutoRefresh();
-        } else {
-          console.log('📱 Aucun utilisateur connecté');
         }
+        
+        setNetworkError(!navigator.onLine);
+        await checkConnectionQuality();
         
       } catch (error) {
         console.error('❌ Erreur initialisation:', error);
         setAuthError(error.message);
+        if (error.message?.includes('network') || error.message?.includes('fetch')) {
+          setNetworkError(true);
+        }
       } finally {
         setLoading(false);
         setInitialized(true);
-        console.log('✅ Auth initialisé - loading: false, initialized: true');
       }
     };
 
@@ -345,8 +440,6 @@ export const AuthProvider = ({ children }) => {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       async (event, session) => {
-        console.log('🔄 Auth event:', event);
-        
         if (event === 'SIGNED_OUT') {
           setUser(null);
           setProfile(null);
@@ -371,7 +464,6 @@ export const AuthProvider = ({ children }) => {
           setSessionExpired(false);
           resetInactivityTimer();
         } else if (event === 'USER_UPDATED' && session?.user) {
-          console.log('🔄 Utilisateur mis à jour, rechargement du profil...');
           const profil = await loadProfile(session.user.id);
           if (profil) {
             setProfile(profil);
@@ -386,10 +478,10 @@ export const AuthProvider = ({ children }) => {
       if (refreshIntervalRef.current) clearInterval(refreshIntervalRef.current);
       if (profileSubscriptionRef.current) profileSubscriptionRef.current.unsubscribe();
     };
-  }, [loadProfile, setupAutoRefresh, resetInactivityTimer, refreshPlan]);
+  }, [loadProfile, setupAutoRefresh, resetInactivityTimer, refreshPlan, checkConnectionQuality]);
 
   // =====================================================
-  // MISE EN PLACE DE L'ÉCOUTE DES CHANGEMENTS APRÈS CONNEXION
+  // ÉCOUTE DES CHANGEMENTS APRÈS CONNEXION
   // =====================================================
   useEffect(() => {
     if (user && profile) {
@@ -407,6 +499,10 @@ export const AuthProvider = ({ children }) => {
       setSessionExpired(false);
       setCompteExpire(false);
       
+      if (!navigator.onLine) {
+        throw new Error('Pas de connexion internet');
+      }
+      
       const { data, error } = await supabase.auth.signInWithPassword({
         email: email.trim().toLowerCase(),
         password: password.trim()
@@ -415,7 +511,6 @@ export const AuthProvider = ({ children }) => {
       if (error) throw error;
 
       if (data?.user) {
-        console.log('🔐 Utilisateur authentifié:', data.user.id);
         resetInactivityTimer();
         
         const profil = await loadProfile(data.user.id);
@@ -432,9 +527,7 @@ export const AuthProvider = ({ children }) => {
           
           if (expire && profil.role === 'organisateur') {
             toast.warning('Votre compte a expiré. Veuillez contacter l\'administrateur.', { duration: 5000 });
-            setTimeout(() => {
-              renouvelerCompte();
-            }, 2000);
+            setTimeout(() => renouvelerCompte(), 2000);
             return { success: true, role: profil.role, compteExpire: true };
           }
           
@@ -453,9 +546,17 @@ export const AuthProvider = ({ children }) => {
       
     } catch (error) {
       console.error('Erreur connexion:', error);
-      const message = error.message === 'Invalid login credentials' 
-        ? 'Email ou mot de passe incorrect' 
-        : 'Erreur lors de la connexion';
+      
+      let message = 'Erreur lors de la connexion';
+      if (error.message === 'Invalid login credentials') {
+        message = 'Email ou mot de passe incorrect';
+      } else if (error.message === 'Pas de connexion internet') {
+        message = 'Pas de connexion internet. Vérifiez votre réseau.';
+      } else if (error.message?.includes('network') || error.message?.includes('fetch')) {
+        message = 'Problème de connexion. Vérifiez votre réseau.';
+        setNetworkError(true);
+      }
+      
       toast.error(message);
       setLoading(false);
       return { success: false, error: message };
@@ -463,19 +564,14 @@ export const AuthProvider = ({ children }) => {
   };
 
   // =====================================================
-  // DÉCONNEXION - CORRIGÉE POUR ÉVITER L'ERREUR "Lock broken"
+  // DÉCONNEXION
   // =====================================================
   const signOut = async () => {
-    if (signOutInProgress.current) {
-      console.log('🚪 Déconnexion déjà en cours, ignorée');
-      return;
-    }
+    if (signOutInProgress.current) return;
     
     signOutInProgress.current = true;
-    console.log('🚪 Déconnexion...');
     
     try {
-      // Nettoyer les timers d'abord
       if (refreshIntervalRef.current) {
         clearInterval(refreshIntervalRef.current);
         refreshIntervalRef.current = null;
@@ -486,16 +582,13 @@ export const AuthProvider = ({ children }) => {
         inactivityTimeoutRef.current = null;
       }
       
-      // Se désabonner des canaux Realtime
       if (profileSubscriptionRef.current) {
         profileSubscriptionRef.current.unsubscribe();
         profileSubscriptionRef.current = null;
       }
       
-      // Supprimer toutes les souscriptions Supabase
       supabase.removeAllChannels();
       
-      // Mettre à jour l'état local d'abord
       setUser(null);
       setProfile(null);
       setPlan(null);
@@ -504,16 +597,14 @@ export const AuthProvider = ({ children }) => {
       setInitialized(true);
       setLoading(false);
       
-      // Déconnexion Supabase
       try {
         await supabase.auth.signOut();
       } catch (signOutError) {
-        console.warn('⚠️ Erreur lors de signOut Supabase (ignorée):', signOutError);
+        console.warn('⚠️ Erreur lors de signOut:', signOutError);
       }
       
       toast.success('Déconnexion réussie');
       
-      // Redirection après un court délai pour éviter les conflits
       setTimeout(() => {
         window.location.href = '/';
       }, 100);
@@ -521,8 +612,6 @@ export const AuthProvider = ({ children }) => {
     } catch (error) {
       console.error('Erreur déconnexion:', error);
       toast.error('Erreur lors de la déconnexion');
-      
-      // Même en cas d'erreur, on redirige
       setTimeout(() => {
         window.location.href = '/';
       }, 100);
@@ -534,24 +623,8 @@ export const AuthProvider = ({ children }) => {
   };
 
   // =====================================================
-  // RAFRAÎCHISSEMENT MANUEL
+  // VALEUR DU CONTEXTE
   // =====================================================
-  const refreshSession = async () => {
-    try {
-      const { data, error } = await supabase.auth.refreshSession();
-      if (error) throw error;
-      if (data.session?.user) {
-        setUser(data.session.user);
-        setSessionExpired(false);
-        return true;
-      }
-      return false;
-    } catch (error) {
-      console.error('Erreur rafraîchissement:', error);
-      return false;
-    }
-  };
-
   const value = {
     user,
     profile,
@@ -562,6 +635,8 @@ export const AuthProvider = ({ children }) => {
     sessionExpired,
     networkError,
     compteExpire,
+    isOffline,
+    connectionQuality,
     signIn,
     signOut,
     refreshSession,

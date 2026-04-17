@@ -1,51 +1,47 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import InstallPrompt from './components/InstallPrompt';
 import OfflineHandler from './components/OfflineHandler';
-import { Loader, AlertCircle, WifiOff } from 'lucide-react';
+import { Loader, AlertCircle, WifiOff, RefreshCw } from 'lucide-react';
 import { useTheme } from './hooks/useTheme';
 import { useThemeDecorations } from './hooks/useThemeDecorations';
 import { isTransportActive } from './lib/supabase';
 
 // =====================================================
-// IMPORT LAZY DES PAGES
+// IMPORTS DES PAGES
 // =====================================================
-const Accueil = lazy(() => import('./pages/Accueil'));
-const Boutique = lazy(() => import('./pages/Boutique'));
-const TicketDetail = lazy(() => import('./pages/TicketDetail'));
-const Achat = lazy(() => import('./pages/Achat'));
-const Login = lazy(() => import('./pages/Login'));
-const MonTicket = lazy(() => import('./pages/MonTicket'));
-const Redeem = lazy(() => import('./pages/Redeem'));
-const DashboardOrganisateur = lazy(() => import('./pages/DashboardOrganisateur'));
-const CreerEvenement = lazy(() => import('./pages/CreerEvenement'));
-const GestionAgents = lazy(() => import('./pages/GestionAgents'));
-const DashboardAdmin = lazy(() => import('./pages/DashboardAdmin'));
-const AgentDashboard = lazy(() => import('./pages/AgentDashboard'));
-const Scanner = lazy(() => import('./pages/Scanner'));
-const VerifyCode = lazy(() => import('./pages/VerifyCode'));
-const Partenaires = lazy(() => import('./pages/Partenaires'));
-const Paiement = lazy(() => import('./pages/Paiement'));
-const Reactivation = lazy(() => import('./pages/Reactivation'));
+import Accueil from './pages/Accueil';
+import Boutique from './pages/Boutique';
+import TicketDetail from './pages/TicketDetail';
+import Achat from './pages/Achat';
+import Login from './pages/Login';
+import MonTicket from './pages/MonTicket';
+import Redeem from './pages/Redeem';
+import DashboardOrganisateur from './pages/DashboardOrganisateur';
+import CreerEvenement from './pages/CreerEvenement';
+import GestionAgents from './pages/GestionAgents';
+import DashboardAdmin from './pages/DashboardAdmin';
+import AgentDashboard from './pages/AgentDashboard';
+import Scanner from './pages/Scanner';
+import VerifyCode from './pages/VerifyCode';
+import Partenaires from './pages/Partenaires';
+import Paiement from './pages/Paiement';
+import Reactivation from './pages/Reactivation';
+import InscriptionReservation from './pages/InscriptionReservation';
+import LoginReservation from './pages/LoginReservation';
+import BoutiqueReservation from './pages/BoutiqueReservation';
+import MesReservations from './pages/MesReservations';
+import TransportAccueil from './pages/transport/TransportAccueil';
+import TransportSociete from './pages/transport/TransportSociete';
+import TransportAbonnement from './pages/transport/TransportAbonnement';
+import TransportReservation from './pages/transport/TransportReservation';
+import TransportPaiement from './pages/transport/TransportPaiement';
+import TransportDashboard from './pages/transport/TransportDashboard';
 
-// Pages de réservation
-const InscriptionReservation = lazy(() => import('./pages/InscriptionReservation'));
-const LoginReservation = lazy(() => import('./pages/LoginReservation'));
-const BoutiqueReservation = lazy(() => import('./pages/BoutiqueReservation'));
-const MesReservations = lazy(() => import('./pages/MesReservations'));
-
-// Pages Transport
-const TransportAccueil = lazy(() => import('./pages/transport/TransportAccueil'));
-const TransportSociete = lazy(() => import('./pages/transport/TransportSociete'));
-const TransportAbonnement = lazy(() => import('./pages/transport/TransportAbonnement'));
-const TransportReservation = lazy(() => import('./pages/transport/TransportReservation'));
-const TransportPaiement = lazy(() => import('./pages/transport/TransportPaiement'));
-const TransportDashboard = lazy(() => import('./pages/transport/TransportDashboard'));
-
-// Composants non-lazy
+// Composants
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 
@@ -53,11 +49,43 @@ import Footer from './components/Footer';
 // COMPOSANT DE CHARGEMENT
 // =====================================================
 function LoadingSpinner({ message = 'Chargement...' }) {
+  const [showRetry, setShowRetry] = useState(false);
+  const [isOffline, setIsOffline] = useState(!navigator.onLine);
+  
+  useEffect(() => {
+    const timer = setTimeout(() => setShowRetry(true), 5000);
+    
+    const handleOffline = () => setIsOffline(true);
+    const handleOnline = () => setIsOffline(false);
+    
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, []);
+  
   return (
     <div className="min-h-screen bg-festival-black flex items-center justify-center">
       <div className="text-center">
-        <Loader className="h-16 w-16 text-festival-yellow animate-spin mx-auto mb-4" />
-        <p className="text-gray-400">{message}</p>
+        {isOffline ? (
+          <WifiOff className="h-16 w-16 text-festival-red mx-auto mb-4" />
+        ) : (
+          <Loader className="h-16 w-16 text-festival-yellow animate-spin mx-auto mb-4" />
+        )}
+        <p className="text-gray-400">{isOffline ? 'Connexion internet perdue' : message}</p>
+        {showRetry && !isOffline && (
+          <button
+            onClick={() => window.location.reload()}
+            className="mt-4 bg-festival-yellow text-festival-black px-6 py-2 rounded-lg font-bold hover:bg-yellow-400 transition flex items-center gap-2 mx-auto"
+          >
+            <RefreshCw className="h-4 w-4" />
+            Rafraîchir la page
+          </button>
+        )}
       </div>
     </div>
   );
@@ -69,7 +97,11 @@ function LoadingSpinner({ message = 'Chargement...' }) {
 class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false, error: null };
+    this.state = { 
+      hasError: false, 
+      error: null,
+      isOffline: !navigator.onLine
+    };
   }
 
   static getDerivedStateFromError(error) {
@@ -77,19 +109,44 @@ class ErrorBoundary extends React.Component {
   }
 
   componentDidCatch(error, errorInfo) {
-    console.error('❌ Erreur capturée par ErrorBoundary:', error, errorInfo);
+    console.error('❌ Erreur capturée:', error, errorInfo);
   }
+  
+  componentDidMount() {
+    window.addEventListener('offline', () => this.setState({ isOffline: true }));
+    window.addEventListener('online', () => this.setState({ isOffline: false }));
+  }
+  
+  componentWillUnmount() {
+    window.removeEventListener('offline', () => {});
+    window.removeEventListener('online', () => {});
+  }
+
+  handleRetry = () => {
+    this.setState({ hasError: false, error: null });
+    setTimeout(() => window.location.reload(), 100);
+  };
 
   render() {
     if (this.state.hasError) {
       return (
         <div className="min-h-screen bg-festival-black flex items-center justify-center p-4">
           <div className="bg-festival-dark rounded-xl p-8 border border-festival-red/30 max-w-md w-full text-center">
-            <AlertCircle className="h-16 w-16 text-festival-red mx-auto mb-4" />
-            <h2 className="text-2xl font-bold text-white mb-2">Une erreur est survenue</h2>
-            <p className="text-gray-400 mb-4">{this.state.error?.message || 'Erreur inconnue'}</p>
+            {this.state.isOffline ? (
+              <WifiOff className="h-16 w-16 text-festival-red mx-auto mb-4" />
+            ) : (
+              <AlertCircle className="h-16 w-16 text-festival-red mx-auto mb-4" />
+            )}
+            <h2 className="text-2xl font-bold text-white mb-2">
+              {this.state.isOffline ? 'Connexion perdue' : 'Une erreur est survenue'}
+            </h2>
+            <p className="text-gray-400 mb-4">
+              {this.state.isOffline 
+                ? 'Vérifiez votre connexion internet et réessayez.'
+                : this.state.error?.message || 'Erreur inconnue'}
+            </p>
             <button
-              onClick={() => window.location.reload()}
+              onClick={this.handleRetry}
               className="bg-festival-yellow text-festival-black px-6 py-3 rounded-lg font-bold hover:bg-yellow-400 transition"
             >
               Rafraîchir la page
@@ -110,20 +167,13 @@ function RoleBasedRedirect() {
   const navigate = useNavigate();
   const location = useLocation();
   const [redirected, setRedirected] = useState(false);
-  const redirectTimeoutRef = React.useRef(null);
+  const redirectAttemptedRef = React.useRef(false);
 
   useEffect(() => {
-    return () => {
-      if (redirectTimeoutRef.current) clearTimeout(redirectTimeoutRef.current);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!initialized || redirected || loading) return;
+    if (!initialized || redirected || loading || redirectAttemptedRef.current) return;
 
     const currentPath = location.pathname;
     
-    // Chemins publics
     const publicPaths = [
       '/', '/boutique', '/ticket/', '/verify/', '/acheter/', '/login', 
       '/redeem', '/verify-code/', '/scan/', '/partenaires', '/paiement', '/reactivation',
@@ -136,6 +186,7 @@ function RoleBasedRedirect() {
     if (isPublicPage) return;
 
     if (!user) {
+      redirectAttemptedRef.current = true;
       setRedirected(true);
       const returnTo = encodeURIComponent(currentPath + location.search);
       navigate(`/login?returnTo=${returnTo}`, { replace: true });
@@ -143,9 +194,10 @@ function RoleBasedRedirect() {
     }
 
     if (user && profile) {
+      redirectAttemptedRef.current = true;
       setRedirected(true);
       
-      redirectTimeoutRef.current = setTimeout(() => {
+      setTimeout(() => {
         if (profile.role === 'admin' && !currentPath.startsWith('/admin')) {
           navigate('/admin/dashboard', { replace: true });
         }
@@ -160,7 +212,7 @@ function RoleBasedRedirect() {
         }
       }, 100);
     }
-  }, [user, profile, initialized, redirected, navigate, location]);
+  }, [user, profile, initialized, redirected, navigate, location, loading]);
 
   return null;
 }
@@ -174,10 +226,10 @@ function ServiceWorkerRegistration() {
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('/sw.js')
           .then((registration) => {
-            console.log('✅ Service Worker enregistré avec succès:', registration.scope);
+            console.log('✅ Service Worker enregistré:', registration.scope);
           })
           .catch((error) => {
-            console.log('❌ Échec de l\'enregistrement du Service Worker:', error);
+            console.log('❌ Échec Service Worker:', error);
           });
       });
     }
@@ -222,12 +274,15 @@ function TransportRoute({ children, requiredRole = null }) {
 function TransportPage({ children }) {
   const [transportActive, setTransportActive] = useState(null);
   const [checking, setChecking] = useState(true);
+  const checkAttemptedRef = React.useRef(false);
 
   useEffect(() => {
+    if (checkAttemptedRef.current) return;
+    checkAttemptedRef.current = true;
+    
     const checkTransport = async () => {
       try {
         const active = await isTransportActive();
-        console.log('🚛 Transport actif ?', active);
         setTransportActive(active);
       } catch (error) {
         console.error('Erreur vérification transport:', error);
@@ -236,16 +291,24 @@ function TransportPage({ children }) {
         setChecking(false);
       }
     };
+    
+    const timeout = setTimeout(() => {
+      if (checking) {
+        setChecking(false);
+        setTransportActive(false);
+      }
+    }, 10000);
+    
     checkTransport();
+    
+    return () => clearTimeout(timeout);
   }, []);
 
   if (checking) {
     return <LoadingSpinner message="Vérification du module..." />;
   }
 
-  // Si le module est actif, afficher la page, sinon rediriger
   if (!transportActive) {
-    console.log('🚫 Module Transport désactivé, redirection vers accueil');
     return <Navigate to="/" replace />;
   }
 
@@ -253,7 +316,7 @@ function TransportPage({ children }) {
 }
 
 // =====================================================
-// COMPOSANT D'APPLICATION AVEC THÈME ET DÉCORATIONS
+// COMPOSANT D'APPLICATION AVEC THÈME
 // =====================================================
 function ThemedApp() {
   const { loading: themeLoading } = useTheme();
@@ -277,13 +340,40 @@ function ThemedApp() {
 // =====================================================
 function AppRoutes() {
   const { initialized, loading, networkError } = useAuth();
+  const [manualRetry, setManualRetry] = useState(false);
+  const [stuckTimeout, setStuckTimeout] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (loading && initialized) {
+        setStuckTimeout(true);
+      }
+    }, 15000);
+    
+    return () => clearTimeout(timer);
+  }, [loading, initialized]);
 
   if (!initialized) {
-    return <LoadingSpinner message="Chargement de l'application..." />;
+    return <LoadingSpinner message="Initialisation de l'application..." />;
   }
 
-  if (loading) {
-    return <LoadingSpinner message="Chargement de votre profil..." />;
+  if (loading && !manualRetry) {
+    return (
+      <div className="min-h-screen bg-festival-black flex items-center justify-center">
+        <div className="text-center">
+          <Loader className="h-16 w-16 text-festival-yellow animate-spin mx-auto mb-4" />
+          <p className="text-gray-400">Chargement de votre profil...</p>
+          {stuckTimeout && (
+            <button
+              onClick={() => setManualRetry(true)}
+              className="mt-4 text-festival-yellow text-sm hover:underline"
+            >
+              Bloqué ? Cliquez ici
+            </button>
+          )}
+        </div>
+      </div>
+    );
   }
 
   if (networkError) {
@@ -305,7 +395,7 @@ function AppRoutes() {
   }
 
   return (
-    <Suspense fallback={<LoadingSpinner message="Chargement de la page..." />}>
+    <>
       <RoleBasedRedirect />
       <OfflineHandler />
       <InstallPrompt />
@@ -340,9 +430,7 @@ function AppRoutes() {
           </ReservationRoute>
         } />
 
-        {/* ===================================================== */}
-        {/* ROUTES TRANSPORT - AVEC VÉRIFICATION D'ACTIVATION */}
-        {/* ===================================================== */}
+        {/* ROUTES TRANSPORT */}
         <Route path="/transport" element={
           <TransportPage>
             <TransportAccueil />
@@ -369,7 +457,6 @@ function AppRoutes() {
           </TransportPage>
         } />
         
-        {/* Dashboard Société Transport */}
         <Route path="/transport/dashboard" element={
           <TransportPage>
             <TransportRoute requiredRole="societe_transport">
@@ -419,7 +506,7 @@ function AppRoutes() {
         {/* Route par défaut */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-    </Suspense>
+    </>
   );
 }
 
@@ -428,10 +515,34 @@ function AppRoutes() {
 // =====================================================
 function App() {
   const [routerReady, setRouterReady] = useState(false);
+  const [initError, setInitError] = useState(null);
 
   useEffect(() => {
-    setRouterReady(true);
+    try {
+      setRouterReady(true);
+    } catch (error) {
+      console.error('Erreur initialisation:', error);
+      setInitError(error);
+    }
   }, []);
+
+  if (initError) {
+    return (
+      <div className="min-h-screen bg-festival-black flex items-center justify-center p-4">
+        <div className="bg-festival-dark rounded-xl p-8 border border-festival-red/30 max-w-md w-full text-center">
+          <AlertCircle className="h-16 w-16 text-festival-red mx-auto mb-4" />
+          <h2 className="text-2xl font-bold text-white mb-2">Erreur d'initialisation</h2>
+          <p className="text-gray-400 mb-6">{initError.message}</p>
+          <button
+            onClick={() => window.location.reload()}
+            className="bg-festival-yellow text-festival-black px-6 py-3 rounded-lg font-bold hover:bg-yellow-400 transition"
+          >
+            Rafraîchir la page
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!routerReady) {
     return <LoadingSpinner message="Préparation de l'application..." />;
@@ -449,7 +560,9 @@ function App() {
           <div className="min-h-screen flex flex-col bg-festival-black">
             <Navbar />
             <main className="flex-grow">
-              <ThemedApp />
+              <Suspense fallback={<LoadingSpinner message="Chargement de la page..." />}>
+                <ThemedApp />
+              </Suspense>
             </main>
             <Footer />
             <ServiceWorkerRegistration />
@@ -470,9 +583,6 @@ function App() {
                 error: {
                   iconTheme: { primary: '#E63946', secondary: '#FFFFFF' },
                   duration: 4000,
-                },
-                loading: {
-                  duration: 2000,
                 },
               }}
             />

@@ -4,11 +4,35 @@ import { supabase } from '../lib/supabase';
 import { 
   AlertCircle, Upload, CheckCircle, XCircle, Phone, Shield, Loader, 
   Camera, ArrowLeft, Info, MessageCircle, Smartphone, User, Crop, Gift,
-  Percent, Tag, Clock, Award, Lock, WifiOff, CalendarClock
+  Percent, Tag, Clock, Award, Lock, WifiOff, CalendarClock, RefreshCw
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Tesseract from 'tesseract.js';
 import Cropper from 'react-easy-crop';
+
+// =====================================================
+// DÉTECTION DE L'APPAREIL
+// =====================================================
+const detectDevice = () => {
+  const ua = navigator.userAgent;
+  const isMobile = /Mobi|Android|iPhone|iPad|iPod/.test(ua);
+  const isIOS = /iPad|iPhone|iPod/.test(ua) && !window.MSStream;
+  const isAndroid = /Android/.test(ua);
+  return { isMobile, isIOS, isAndroid };
+};
+
+const device = detectDevice();
+
+// =====================================================
+// CONFIGURATION ADAPTATIVE
+// =====================================================
+const ADAPTIVE_CONFIG = {
+  ocrTimeout: device.isMobile ? 90000 : 60000,
+  retryDelay: device.isMobile ? 2000 : 1000,
+  maxRetries: device.isMobile ? 3 : 2,
+  buttonMinHeight: device.isMobile ? 48 : 44,
+  imageMaxSize: device.isMobile ? 10 : 20
+};
 
 export default function Achat() {
   const { id } = useParams();
@@ -16,14 +40,17 @@ export default function Achat() {
   const ticketTypeId = searchParams.get('type');
   const promotionId = searchParams.get('promoId');
   const prixAvecPromo = searchParams.get('prix');
-  const reservationId = searchParams.get('reservation'); // NOUVEAU : ID de réservation
+  const reservationId = searchParams.get('reservation');
   
   const navigate = useNavigate();
   const fileInputRef = useRef(null);
   const purchaseInProgress = useRef(false);
   const mountedRef = useRef(true);
   const paymentTimeoutRef = useRef(null);
+  const ocrWorkerRef = useRef(null);
+  const retryTimeoutRef = useRef(null);
   
+  // ========== ÉTATS ==========
   const [event, setEvent] = useState(null);
   const [ticketType, setTicketType] = useState(null);
   const [organisateurPlan, setOrganisateurPlan] = useState(null);
@@ -33,10 +60,13 @@ export default function Achat() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [networkError, setNetworkError] = useState(false);
+  const [isOffline, setIsOffline] = useState(!navigator.onLine);
   const [step, setStep] = useState(1);
-  const [isFromReservation, setIsFromReservation] = useState(false); // NOUVEAU
-  const [reservationInfo, setReservationInfo] = useState(null); // NOUVEAU
-  const [clientEmail, setClientEmail] = useState(''); // NOUVEAU
+  const [isFromReservation, setIsFromReservation] = useState(false);
+  const [reservationInfo, setReservationInfo] = useState(null);
+  const [clientEmail, setClientEmail] = useState('');
+  const [ocrRetryCount, setOcrRetryCount] = useState(0);
+  const [paymentValidated, setPaymentValidated] = useState(false);
   
   const [formData, setFormData] = useState({
     nom: '',
@@ -52,7 +82,7 @@ export default function Achat() {
   const [ageError, setAgeError] = useState('');
   const [ocrProgress, setOcrProgress] = useState(0);
   const [ocrStatus, setOcrStatus] = useState('');
-  const [retryCount, setRetryCount] = useState(0);
+  const [ocrError, setOcrError] = useState(null);
   const [showCropper, setShowCropper] = useState(false);
   const [crop, setCrop] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
@@ -60,11 +90,57 @@ export default function Achat() {
   const [originalImage, setOriginalImage] = useState(null);
   const [imageOrientation, setImageOrientation] = useState('landscape');
   const [aspect, setAspect] = useState(16/9);
+  const [showContactHelp, setShowContactHelp] = useState(false);
 
   // =====================================================
-  // FONCTIONS DE NORMALISATION
+  // NETTOYAGE
   // =====================================================
-  
+  useEffect(() => {
+    mountedRef.current = true;
+    
+    const handleOffline = () => {
+      setNetworkError(true);
+      setIsOffline(true);
+    };
+    const handleOnline = () => {
+      setNetworkError(false);
+      setIsOffline(false);
+    };
+    
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    setIsOffline(!navigator.onLine);
+    
+    return () => {
+      mountedRef.current = false;
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+      if (paymentTimeoutRef.current) clearTimeout(paymentTimeoutRef.current);
+      if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
+      if (ocrWorkerRef.current) {
+        ocrWorkerRef.current.terminate();
+      }
+    };
+  }, []);
+
+  // =====================================================
+  // PRÉ-REMPLISSAGE DEPUIS LE COMPTE CLIENT
+  // =====================================================
+  useEffect(() => {
+    const clientNom = localStorage.getItem('reservation_client_nom');
+    const clientWhatsapp = localStorage.getItem('reservation_client_whatsapp');
+    
+    if (clientNom) {
+      setFormData(prev => ({ ...prev, nom: clientNom }));
+    }
+    if (clientWhatsapp) {
+      setFormData(prev => ({ ...prev, whatsapp: clientWhatsapp }));
+    }
+  }, []);
+
+  // =====================================================
+  // NORMALISATION DES TEXTES
+  // =====================================================
   const normaliserNom = (nom) => {
     if (!nom) return '';
     let normalise = nom.trim().toUpperCase().replace(/\s+/g, ' ');
@@ -122,44 +198,11 @@ export default function Achat() {
   };
 
   // =====================================================
-  // NETTOYAGE
-  // =====================================================
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      if (paymentTimeoutRef.current) clearTimeout(paymentTimeoutRef.current);
-    };
-  }, []);
-
-  // =====================================================
-  // SURVEILLANCE RÉSEAU
-  // =====================================================
-  useEffect(() => {
-    const handleOffline = () => {
-      setNetworkError(true);
-      toast.error('Connexion internet perdue. Vérifiez votre réseau.', { duration: 5000 });
-    };
-    const handleOnline = () => {
-      setNetworkError(false);
-      toast.success('Connexion rétablie', { duration: 3000 });
-    };
-    window.addEventListener('offline', handleOffline);
-    window.addEventListener('online', handleOnline);
-    return () => {
-      window.removeEventListener('offline', handleOffline);
-      window.removeEventListener('online', handleOnline);
-    };
-  }, []);
-
-  // =====================================================
   // CHARGEMENT DES DONNÉES
   // =====================================================
   useEffect(() => {
-    // Vérifier si on vient d'une réservation
     if (reservationId) {
       setIsFromReservation(true);
-      // Récupérer l'email du client depuis le localStorage
       const email = localStorage.getItem('reservation_client_email');
       if (email) {
         setClientEmail(email);
@@ -203,7 +246,6 @@ export default function Achat() {
       if (eventError) throw eventError;
       setEvent(eventData);
 
-      // Récupérer le plan de l'organisateur pour les avantages
       if (eventData.profiles?.plan_id) {
         const { data: planData, error: planError } = await supabase
           .from('plans')
@@ -240,7 +282,6 @@ export default function Achat() {
         }
       }
 
-      // Si on vient d'une réservation, récupérer les infos
       if (reservationId) {
         const { data: reservationData, error: reservationError } = await supabase
           .from('reservations')
@@ -316,20 +357,22 @@ export default function Achat() {
         URL.revokeObjectURL(img.src);
         resolve(orientation);
       };
+      img.onerror = () => resolve('landscape');
     });
   };
 
   const handleFileUpload = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error('L\'image ne doit pas dépasser 5 Mo');
+    if (file.size > ADAPTIVE_CONFIG.imageMaxSize * 1024 * 1024) {
+      toast.error(`L'image ne doit pas dépasser ${ADAPTIVE_CONFIG.imageMaxSize} Mo`);
       return;
     }
     if (!file.type.startsWith('image/')) {
       toast.error('Veuillez uploader une image');
       return;
     }
+    
     const orientation = await detectImageOrientation(file);
     setImageOrientation(orientation);
     if (orientation === 'landscape') {
@@ -370,7 +413,14 @@ export default function Achat() {
     return new Promise((resolve, reject) => {
       const image = new Image();
       image.src = URL.createObjectURL(imageFile);
+      
+      const timeout = setTimeout(() => {
+        reject(new Error('Timeout lors du recadrage'));
+      }, 30000);
+      
       image.onload = () => {
+        clearTimeout(timeout);
+        
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d');
         canvas.width = pixelCrop.width;
@@ -394,16 +444,15 @@ export default function Achat() {
           resolve(croppedFile);
         }, imageFile.type, 0.95);
       };
-      image.onerror = reject;
+      image.onerror = () => {
+        clearTimeout(timeout);
+        reject(new Error('Erreur de chargement de l\'image'));
+      };
     });
   };
 
-  const setAspectRatio = (ratio) => {
-    setAspect(ratio);
-  };
-
   // =====================================================
-  // OCR ET PAIEMENT
+  // OCR AVEC RETRY
   // =====================================================
   const estUnEnvoi = (text) => {
     const textLower = text.toLowerCase();
@@ -412,7 +461,8 @@ export default function Achat() {
       'vous avez transféré', 'vous avez transferer', 'vous avez envoyé',
       'vous avez envoye', 'transaction reussie', 'transaction réussie',
       'paiement accepté', 'paiement accepte', 'operation reussie',
-      'opération réussie', 'confirmation', 'succès', 'succes'
+      'opération réussie', 'confirmation', 'succès', 'succes',
+      'transfert effectué', 'transfert effectue'
     ];
     for (const variante of variantesEnvoi) {
       if (textLower.includes(variante)) {
@@ -430,7 +480,8 @@ export default function Achat() {
       /transfere?\s+([\d\s,.\u00A0]+?)\s*(?:fcfa|xof|f)/i,
       /montant\s*[:\s]+([\d\s,.\u00A0]+?)\s*(?:fcfa|xof|f)/i,
       /([\d\s,.\u00A0]+?)\s*(?:fcfa|xof|f)\s*(?:pour|a|au)/i,
-      /([\d\s,.\u00A0]+?)\s*(?:fcfa|xof|f)\s*$/i
+      /([\d\s,.\u00A0]+?)\s*(?:fcfa|xof|f)\s*$/i,
+      /([\d\s,.\u00A0]+)\s*(?:FCFA|XOF)/i
     ];
     for (const pattern of patterns) {
       const match = text.match(pattern);
@@ -522,33 +573,46 @@ export default function Achat() {
   };
 
   const validateWithOCR = async (imageFile) => {
-    return new Promise((resolve) => {
+    return new Promise(async (resolve) => {
       setOcrProgress(0);
       setOcrStatus('Analyse...');
-      Tesseract.recognize(
-        imageFile,
-        'fra',
-        {
+      setOcrError(null);
+      
+      try {
+        const worker = await Tesseract.createWorker('fra', 1, {
           logger: (m) => {
             if (m.status === 'recognizing text') {
               const progress = Math.round(m.progress * 100);
               setOcrProgress(progress);
               setOcrStatus(`Analyse: ${progress}%`);
             }
+          },
+          errorHandler: (err) => {
+            console.error('Erreur Tesseract:', err);
           }
-        }
-      ).then(({ data: { text } }) => {
+        });
+        
+        ocrWorkerRef.current = worker;
+        
+        const { data: { text } } = await worker.recognize(imageFile);
+        await worker.terminate();
+        ocrWorkerRef.current = null;
+        
         console.log('📝 Texte OCR:', text);
+        
         const typeTransaction = estUnEnvoi(text);
         if (!typeTransaction.estValide) {
           resolve({ success: false, error: typeTransaction.message });
           return;
         }
+        
         const montant = extractMontant(text);
         const numero = extractNumero(text);
         const nom = extractNom(text);
         const id = extractId(text);
+        
         console.log('🔍 Extraction:', { montant, numero, nom, id });
+        
         if (!montant) {
           resolve({ success: false, error: '❌ Montant non trouvé.' });
           return;
@@ -565,8 +629,10 @@ export default function Achat() {
           resolve({ success: false, error: '❌ ID de transaction non trouvé.' });
           return;
         }
+        
         const montantNum = montant;
         const prixNum = prixFinal || ticketType?.prix || 0;
+        
         if (montantNum !== prixNum) {
           resolve({
             success: false,
@@ -574,6 +640,7 @@ export default function Achat() {
           });
           return;
         }
+        
         const numeroAttendu = event?.profiles?.num_orange;
         if (numeroAttendu && numero !== numeroAttendu) {
           resolve({
@@ -582,6 +649,7 @@ export default function Achat() {
           });
           return;
         }
+        
         const nomAttendu = event?.profiles?.nom_paiement;
         if (nomAttendu && !nomsCorrespondent(nom, nomAttendu)) {
           resolve({
@@ -590,31 +658,45 @@ export default function Achat() {
           });
           return;
         }
-        supabase
+        
+        const { data: existing } = await supabase
           .from('ventes')
           .select('id')
           .eq('transaction_id', id)
-          .maybeSingle()
-          .then(({ data: existing }) => {
-            if (existing) {
-              resolve({ success: false, error: '❌ Cette transaction a déjà été utilisée' });
-              return;
-            }
-            resolve({
-              success: true,
-              transactionId: id,
-              montant: montantNum,
-              numero,
-              nom
-            });
-          });
-      }).catch((error) => {
-        console.error('❌ Erreur OCR:', error);
+          .maybeSingle();
+        
+        if (existing) {
+          resolve({ success: false, error: '❌ Cette transaction a déjà été utilisée' });
+          return;
+        }
+        
         resolve({
-          success: false,
-          error: '❌ Erreur lors de l\'analyse.'
+          success: true,
+          transactionId: id,
+          montant: montantNum,
+          numero,
+          nom
         });
-      });
+        
+      } catch (error) {
+        console.error('❌ Erreur OCR:', error);
+        setOcrError(error.message);
+        
+        if (ocrRetryCount < ADAPTIVE_CONFIG.maxRetries) {
+          setOcrRetryCount(prev => prev + 1);
+          toast.error('Nouvelle tentative d\'analyse...');
+          
+          setTimeout(async () => {
+            const result = await validateWithOCR(imageFile);
+            resolve(result);
+          }, ADAPTIVE_CONFIG.retryDelay);
+        } else {
+          resolve({
+            success: false,
+            error: '❌ Erreur lors de l\'analyse. Veuillez réessayer avec une image plus claire.'
+          });
+        }
+      }
     });
   };
 
@@ -623,10 +705,10 @@ export default function Achat() {
   // =====================================================
   const validatePayment = async () => {
     if (purchaseInProgress.current) {
-      toast.info('Un achat est déjà en cours, veuillez patienter...');
+      toast.error('Un achat est déjà en cours, veuillez patienter...');
       return;
     }
-    if (networkError) {
+    if (networkError || isOffline) {
       toast.error('Pas de connexion internet. Vérifiez votre réseau.');
       return;
     }
@@ -637,6 +719,7 @@ export default function Achat() {
     
     purchaseInProgress.current = true;
     setValidating(true);
+    setOcrRetryCount(0);
     
     paymentTimeoutRef.current = setTimeout(() => {
       if (purchaseInProgress.current) {
@@ -644,10 +727,11 @@ export default function Achat() {
         purchaseInProgress.current = false;
         setValidating(false);
       }
-    }, 60000);
+    }, ADAPTIVE_CONFIG.ocrTimeout);
     
     try {
       const ocrResult = await validateWithOCR(capture);
+      
       if (!ocrResult.success) {
         toast.error(ocrResult.error);
         return;
@@ -655,7 +739,6 @@ export default function Achat() {
 
       let venteId;
       
-      // Si c'est un achat depuis une réservation
       if (isFromReservation && reservationId) {
         const { data: achatResult, error: achatError } = await supabase
           .rpc('acheter_depuis_reservation', {
@@ -668,7 +751,6 @@ export default function Achat() {
         
         if (achatResult.success) {
           venteId = achatResult.vente_id;
-          // Nettoyer le localStorage après achat réussi
           localStorage.removeItem('reservation_client_id');
           localStorage.removeItem('reservation_client_email');
         } else {
@@ -676,7 +758,6 @@ export default function Achat() {
           return;
         }
       } else {
-        // Achat normal
         const { data, error } = await supabase
           .rpc('create_vente', {
             p_evenement_id: event?.id,
@@ -707,23 +788,23 @@ export default function Achat() {
         success: true,
         vente_id: venteId
       });
+      setPaymentValidated(true);
       setStep(3);
       toast.success('✅ Paiement validé !');
       
+      // Délai avant redirection (pour laisser le temps à Supabase)
       setTimeout(() => {
-        window.location.href = `/verify/${venteId}`;
-      }, 2000);
+        if (mountedRef.current) {
+          window.location.href = `/verify/${venteId}`;
+        }
+      }, device.isMobile ? 3000 : 2000);
 
     } catch (error) {
       console.error('❌ Erreur validation:', error);
       toast.error(error.message || 'Erreur lors de la validation');
       
       if (error.message?.includes('network') || error.message?.includes('fetch')) {
-        setRetryCount(prev => prev + 1);
-        if (retryCount < 2) {
-          toast.info('Tentative de reconnexion...');
-          setTimeout(() => validatePayment(), 2000);
-        }
+        setNetworkError(true);
       }
     } finally {
       if (paymentTimeoutRef.current) clearTimeout(paymentTimeoutRef.current);
@@ -749,55 +830,80 @@ export default function Achat() {
     window.location.href = `tel:${tel}`;
   };
 
+  const handleRetry = () => {
+    setError(null);
+    setNetworkError(false);
+    fetchEventAndTicket();
+  };
+
   const economie = ticketType?.prix && prixFinal ? ticketType.prix - prixFinal : 0;
   const pourcentageReduction = ticketType?.prix && economie > 0 ? Math.round((economie / ticketType.prix) * 100) : 0;
 
   // =====================================================
-  // RENDU
+  // RENDU - CHARGEMENT
   // =====================================================
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-festival-black">
         <div className="text-center">
-          <Loader className="h-16 w-16 text-festival-yellow animate-spin mx-auto mb-4" />
+          <Loader className="h-12 md:h-16 w-12 md:w-16 text-festival-yellow animate-spin mx-auto mb-4" />
           <p className="text-gray-400">Chargement...</p>
         </div>
       </div>
     );
   }
 
+  // =====================================================
+  // RENDU - ERREUR
+  // =====================================================
   if (error) {
     return (
-      <div className="min-h-screen bg-festival-black py-12">
+      <div className="min-h-screen bg-festival-black py-8 md:py-12">
         <div className="container mx-auto px-4 max-w-md">
-          <div className="bg-festival-dark rounded-xl p-8 border border-festival-red/30 text-center">
-            <AlertCircle className="h-16 w-16 text-festival-red mx-auto mb-4" />
-            <h2 className="text-2xl font-bold text-white mb-2">Erreur</h2>
+          <div className="bg-festival-dark rounded-xl p-6 md:p-8 border border-festival-red/30 text-center">
+            <AlertCircle className="h-12 md:h-16 w-12 md:w-16 text-festival-red mx-auto mb-4" />
+            <h2 className="text-xl md:text-2xl font-bold text-white mb-2">Erreur</h2>
             <p className="text-gray-400 mb-6">{error}</p>
-            <button
-              onClick={() => navigate('/boutique')}
-              className="bg-festival-yellow text-festival-black px-6 py-3 rounded-lg font-bold hover:bg-yellow-400 transition"
-            >
-              Retour à la boutique
-            </button>
+            <div className="flex flex-col sm:flex-row gap-3 justify-center">
+              <button
+                onClick={handleRetry}
+                className="bg-festival-yellow text-festival-black px-6 py-3 rounded-lg font-bold hover:bg-yellow-400 transition flex items-center justify-center gap-2"
+                style={{ minHeight: ADAPTIVE_CONFIG.buttonMinHeight }}
+              >
+                <RefreshCw className="h-4 w-4" />
+                Réessayer
+              </button>
+              <button
+                onClick={() => navigate('/boutique')}
+                className="border border-festival-gray text-gray-300 px-6 py-3 rounded-lg hover:bg-festival-gray transition"
+                style={{ minHeight: ADAPTIVE_CONFIG.buttonMinHeight }}
+              >
+                Retour à la boutique
+              </button>
+            </div>
           </div>
         </div>
       </div>
     );
   }
 
-  if (networkError) {
+  // =====================================================
+  // RENDU - ERREUR RÉSEAU
+  // =====================================================
+  if (networkError || isOffline) {
     return (
-      <div className="min-h-screen bg-festival-black py-12">
+      <div className="min-h-screen bg-festival-black py-8 md:py-12">
         <div className="container mx-auto px-4 max-w-md">
-          <div className="bg-festival-dark rounded-xl p-8 border border-festival-red/30 text-center">
-            <WifiOff className="h-16 w-16 text-festival-red mx-auto mb-4" />
-            <h2 className="text-2xl font-bold text-white mb-2">Connexion perdue</h2>
+          <div className="bg-festival-dark rounded-xl p-6 md:p-8 border border-festival-red/30 text-center">
+            <WifiOff className="h-12 md:h-16 w-12 md:w-16 text-festival-red mx-auto mb-4" />
+            <h2 className="text-xl md:text-2xl font-bold text-white mb-2">Connexion perdue</h2>
             <p className="text-gray-400 mb-6">Vérifiez votre connexion internet et réessayez.</p>
             <button
               onClick={() => window.location.reload()}
               className="bg-festival-yellow text-festival-black px-6 py-3 rounded-lg font-bold hover:bg-yellow-400 transition"
+              style={{ minHeight: ADAPTIVE_CONFIG.buttonMinHeight }}
             >
+              <RefreshCw className="h-4 w-4" />
               Réessayer
             </button>
           </div>
@@ -806,17 +912,21 @@ export default function Achat() {
     );
   }
 
+  // =====================================================
+  // RENDU - INFORMATIONS MANQUANTES
+  // =====================================================
   if (!event || !ticketType) {
     return (
-      <div className="min-h-screen bg-festival-black py-12">
+      <div className="min-h-screen bg-festival-black py-8 md:py-12">
         <div className="container mx-auto px-4 max-w-md">
-          <div className="bg-festival-dark rounded-xl p-8 border border-festival-red/30 text-center">
-            <AlertCircle className="h-16 w-16 text-festival-red mx-auto mb-4" />
-            <h2 className="text-2xl font-bold text-white mb-2">Informations manquantes</h2>
+          <div className="bg-festival-dark rounded-xl p-6 md:p-8 border border-festival-red/30 text-center">
+            <AlertCircle className="h-12 md:h-16 w-12 md:w-16 text-festival-red mx-auto mb-4" />
+            <h2 className="text-xl md:text-2xl font-bold text-white mb-2">Informations manquantes</h2>
             <p className="text-gray-400 mb-6">Impossible de charger les informations du ticket.</p>
             <button
               onClick={() => navigate('/boutique')}
               className="bg-festival-yellow text-festival-black px-6 py-3 rounded-lg font-bold hover:bg-yellow-400 transition"
+              style={{ minHeight: ADAPTIVE_CONFIG.buttonMinHeight }}
             >
               Retour à la boutique
             </button>
@@ -826,18 +936,21 @@ export default function Achat() {
     );
   }
 
+  // =====================================================
+  // RENDU PRINCIPAL
+  // =====================================================
   return (
-    <div className="min-h-screen bg-festival-black py-12">
+    <div className="min-h-screen bg-festival-black py-8 md:py-12">
       <div className="container mx-auto px-4 max-w-2xl">
         <button
           onClick={() => step > 1 ? setStep(step - 1) : navigate(`/ticket/${event?.id}`)}
           className="flex items-center gap-2 text-gray-400 hover:text-festival-yellow transition mb-4"
+          style={{ minHeight: 44, minWidth: 44 }}
         >
           <ArrowLeft className="h-5 w-5" />
-          Retour
+          <span className="hidden sm:inline">Retour</span>
         </button>
 
-        {/* Indicateur de réservation */}
         {isFromReservation && (
           <div className="mb-4 p-3 bg-festival-yellow/10 border border-festival-yellow/30 rounded-lg flex items-center gap-2">
             <CalendarClock className="h-5 w-5 text-festival-yellow" />
@@ -847,34 +960,35 @@ export default function Achat() {
           </div>
         )}
 
-        <div className="mb-8">
+        <div className="mb-6 md:mb-8">
           <div className="flex items-center justify-between">
             {[1, 2, 3].map((i) => (
               <div key={i} className="flex items-center">
-                <div className={`w-8 h-8 rounded-full flex items-center justify-center ${
+                <div className={`w-7 h-7 md:w-8 md:h-8 rounded-full flex items-center justify-center text-sm ${
                   step >= i ? 'bg-festival-yellow text-festival-black' : 'bg-festival-gray text-gray-500'
                 }`}>
                   {i}
                 </div>
                 {i < 3 && (
-                  <div className={`w-16 h-1 mx-2 ${
+                  <div className={`w-8 md:w-16 h-1 mx-1 md:mx-2 ${
                     step > i ? 'bg-festival-yellow' : 'bg-festival-gray'
                   }`} />
                 )}
               </div>
             ))}
           </div>
-          <div className="flex justify-between mt-2 text-sm">
+          <div className="flex justify-between mt-2 text-xs md:text-sm">
             <span className={step >= 1 ? 'text-festival-yellow' : 'text-gray-500'}>Infos</span>
             <span className={step >= 2 ? 'text-festival-yellow' : 'text-gray-500'}>Paiement</span>
             <span className={step >= 3 ? 'text-festival-yellow' : 'text-gray-500'}>Ticket</span>
           </div>
         </div>
 
+        {/* ÉTAPE 1 : INFORMATIONS */}
         {step === 1 && (
-          <div className="bg-festival-dark rounded-xl p-8 border border-festival-gray">
-            <h2 className="text-2xl font-bold text-white mb-6">Vos informations</h2>
-            <form onSubmit={handleSubmitInfos} className="space-y-6">
+          <div className="bg-festival-dark rounded-xl p-5 md:p-8 border border-festival-gray">
+            <h2 className="text-xl md:text-2xl font-bold text-white mb-4 md:mb-6">Vos informations</h2>
+            <form onSubmit={handleSubmitInfos} className="space-y-5 md:space-y-6">
               <div>
                 <label className="block text-gray-300 mb-2">Nom complet <span className="text-festival-red">*</span></label>
                 <input 
@@ -882,6 +996,7 @@ export default function Achat() {
                   value={formData.nom} 
                   onChange={(e) => setFormData({...formData, nom: e.target.value})} 
                   className="w-full bg-festival-black text-white px-4 py-3 rounded-lg border border-festival-gray focus:border-festival-yellow focus:outline-none" 
+                  style={{ minHeight: device.isMobile ? 48 : 44 }}
                   required 
                 />
               </div>
@@ -893,6 +1008,7 @@ export default function Achat() {
                   onChange={(e) => setFormData({...formData, whatsapp: e.target.value})} 
                   placeholder="70 12 34 56" 
                   className="w-full bg-festival-black text-white px-4 py-3 rounded-lg border border-festival-gray focus:border-festival-yellow focus:outline-none" 
+                  style={{ minHeight: device.isMobile ? 48 : 44 }}
                   required 
                 />
               </div>
@@ -904,7 +1020,8 @@ export default function Achat() {
                     value={formData.age} 
                     onChange={(e) => { setFormData({...formData, age: e.target.value}); validateAge(e.target.value); }} 
                     min={event?.age_minimum} 
-                    className={`w-full bg-festival-black text-white px-4 py-3 rounded-lg border ${ageError ? 'border-festival-red' : 'border-festival-gray'} focus:border-festival-yellow focus:outline-none`} 
+                    className={`w-full bg-festival-black text-white px-4 py-3 rounded-lg border ${ageError ? 'border-festival-red' : 'border-festival-gray'} focus:border-festival-yellow focus:outline-none`}
+                    style={{ minHeight: device.isMobile ? 48 : 44 }}
                     required 
                   />
                   {ageError && <p className="text-festival-red text-sm mt-1">{ageError}</p>}
@@ -914,19 +1031,16 @@ export default function Achat() {
                 <p className="text-gray-400 text-sm mb-2">Récapitulatif</p>
                 <p className="text-white font-bold">{event?.nom}</p>
                 <p className="text-sm text-festival-yellow">{ticketType?.nom}</p>
-                {organisateurPlan && (
-                  <p className="text-xs text-gray-500 mt-1">Plan de l'organisateur: {organisateurPlan.nom}</p>
-                )}
                 {economie > 0 ? (
                   <div className="mt-2">
                     <p className="text-sm text-gray-500 line-through">{ticketType?.prix.toLocaleString()} FCFA</p>
                     <div className="flex items-center gap-2">
-                      <p className="text-2xl text-festival-yellow font-bold">{prixFinal.toLocaleString()} FCFA</p>
+                      <p className="text-xl md:text-2xl text-festival-yellow font-bold">{prixFinal.toLocaleString()} FCFA</p>
                       <span className="bg-green-500/20 text-green-500 px-2 py-1 rounded-full text-xs font-bold">-{pourcentageReduction}%</span>
                     </div>
                   </div>
                 ) : (
-                  <p className="text-2xl text-festival-yellow font-bold mt-2">{ticketType?.prix.toLocaleString()} FCFA</p>
+                  <p className="text-xl md:text-2xl text-festival-yellow font-bold mt-2">{ticketType?.prix.toLocaleString()} FCFA</p>
                 )}
                 {activePromotionId && (
                   <p className="text-xs text-green-500 mt-1 flex items-center gap-1">
@@ -934,129 +1048,228 @@ export default function Achat() {
                     Promotion appliquée !
                   </p>
                 )}
-                {isFromReservation && (
-                  <p className="text-xs text-festival-yellow mt-2 flex items-center gap-1">
-                    <CalendarClock className="h-3 w-3" />
-                    Achat depuis réservation
-                  </p>
-                )}
               </div>
-              <button type="submit" className="w-full bg-festival-yellow text-festival-black font-bold py-4 rounded-lg hover:bg-yellow-400 transition text-lg">Continuer</button>
+              <button 
+                type="submit" 
+                className="w-full bg-festival-yellow text-festival-black font-bold py-4 rounded-lg hover:bg-yellow-400 transition text-base md:text-lg"
+                style={{ minHeight: ADAPTIVE_CONFIG.buttonMinHeight }}
+              >
+                Continuer
+              </button>
             </form>
           </div>
         )}
 
+        {/* ÉTAPE 2 : PAIEMENT */}
         {step === 2 && (
-          <div className="bg-festival-dark rounded-xl p-8 border border-festival-gray">
-            <h2 className="text-2xl font-bold text-white mb-6">Effectuez le paiement</h2>
-            <div className="bg-festival-black rounded-lg p-6 mb-6 border border-festival-gray">
-              <h3 className="text-white font-bold mb-4 flex items-center gap-2"><Smartphone className="h-5 w-5 text-festival-yellow" /> Transfert Mobile Money</h3>
-              <p className="text-gray-400 mb-4">Effectuez un transfert de <span className="text-festival-yellow font-bold text-xl">{prixFinal.toLocaleString()} FCFA</span> pour :</p>
+          <div className="bg-festival-dark rounded-xl p-5 md:p-8 border border-festival-gray">
+            <h2 className="text-xl md:text-2xl font-bold text-white mb-4 md:mb-6">Effectuez le paiement</h2>
+            
+            <div className="bg-festival-black rounded-lg p-4 md:p-6 mb-6 border border-festival-gray">
+              <h3 className="text-white font-bold mb-4 flex items-center gap-2">
+                <Smartphone className="h-5 w-5 text-festival-yellow" /> Transfert Mobile Money
+              </h3>
+              <p className="text-gray-400 mb-4 text-sm md:text-base">
+                Effectuez un transfert de <span className="text-festival-yellow font-bold text-lg md:text-xl">{prixFinal.toLocaleString()} FCFA</span> pour :
+              </p>
               <div className="mb-4 p-3 bg-festival-yellow/10 rounded-lg">
                 <p className="text-sm text-festival-yellow font-bold">{ticketType?.nom}</p>
-                {organisateurPlan && (
-                  <p className="text-xs text-gray-500 mt-1">Plan de l'organisateur: {organisateurPlan.nom}</p>
-                )}
                 {economie > 0 && (<p className="text-xs text-green-500 mt-1">Économie: {economie.toLocaleString()} FCFA ({pourcentageReduction}%)</p>)}
-                {ticketType?.avantages && ticketType.avantages.length > 0 && (
-                  <div className="mt-2 space-y-1">{ticketType.avantages.map((avantage, idx) => (<div key={idx} className="flex items-center gap-2 text-xs text-gray-300"><Gift className="h-3 w-3 text-festival-yellow" />{avantage}</div>))}</div>
-                )}
               </div>
               <div className="space-y-3">
                 {event?.profiles?.num_orange && (
                   <div className="flex items-center justify-between p-3 bg-festival-dark rounded-lg border border-festival-gray">
-                    <div><span className="text-gray-300">Orange Money</span><p className="text-xs text-festival-yellow flex items-center gap-1"><User className="h-3 w-3" /> Nom: {event?.profiles?.nom_paiement}</p></div>
-                    <span className="text-white font-bold text-lg">{event?.profiles?.num_orange}</span>
+                    <div>
+                      <span className="text-gray-300">Orange Money</span>
+                      <p className="text-xs text-festival-yellow flex items-center gap-1">
+                        <User className="h-3 w-3" /> Nom: {event?.profiles?.nom_paiement}
+                      </p>
+                    </div>
+                    <span className="text-white font-bold text-base md:text-lg">{event?.profiles?.num_orange}</span>
                   </div>
                 )}
               </div>
             </div>
-            <div className="bg-festival-red/10 border border-festival-red/30 rounded-lg p-6 mb-6">
+            
+            <div className="bg-festival-red/10 border border-festival-red/30 rounded-lg p-4 md:p-6 mb-6">
               <div className="flex gap-3">
                 <AlertCircle className="h-5 w-5 text-festival-red flex-shrink-0 mt-1" />
-                <div className="text-sm text-gray-300 space-y-4">
-                  <p><span className="font-bold text-festival-yellow">1.</span> Quittez le site avec le bouton central (le milieu)</p>
+                <div className="text-sm text-gray-300 space-y-3 md:space-y-4">
+                  <p><span className="font-bold text-festival-yellow">1.</span> Quittez le site avec le bouton central</p>
                   <p><span className="font-bold text-festival-yellow">2.</span> Prenez la capture d'écran du message de confirmation</p>
                   <p><span className="font-bold text-festival-yellow">3.</span> En cas de soucis, contactez le {event?.profiles?.num_orange || 'numéro indiqué'}</p>
-                  <p className="font-bold text-festival-yellow pt-2">Si vous suivez toutes ces étapes, votre paiement passera sans problème.</p>
                 </div>
               </div>
             </div>
+            
+            {/* Upload de capture */}
             <div className="mb-6">
               <label className="block text-gray-300 mb-2">Capture d'écran du paiement <span className="text-festival-red">*</span></label>
-              <div className="bg-festival-yellow/10 border border-festival-yellow/30 rounded-lg p-4 mb-4">
-                <div className="flex gap-3">
-                  <Camera className="h-5 w-5 text-festival-yellow flex-shrink-0" />
-                  <div className="text-sm text-gray-300">
-                    <p className="font-bold mb-2">📸 Recadrage flexible :</p>
-                    <ul className="list-disc list-inside space-y-1"><li>Ajustez le cadre en faisant glisser les coins</li><li>Changez l'orientation avec les boutons ci-dessous</li><li>Recadrez uniquement la zone du message de confirmation</li></ul>
-                  </div>
-                </div>
-              </div>
-              <div className="border-2 border-dashed border-festival-gray rounded-lg p-8 text-center hover:border-festival-yellow transition relative">
+              
+              <div className="border-2 border-dashed border-festival-gray rounded-lg p-6 md:p-8 text-center hover:border-festival-yellow transition relative">
                 {!capturePreview ? (
                   <>
-                    <Upload className="h-12 w-12 text-gray-500 mx-auto mb-4" />
+                    <Upload className="h-10 md:h-12 w-10 md:w-12 text-gray-500 mx-auto mb-4" />
                     <p className="text-gray-400 mb-2">Cliquez pour choisir votre capture</p>
-                    <p className="text-sm text-gray-500">Tous formats d'image (max 5 Mo)</p>
-                    <input ref={fileInputRef} type="file" accept="image/*" onChange={handleFileUpload} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
+                    <p className="text-sm text-gray-500">Tous formats d'image (max {ADAPTIVE_CONFIG.imageMaxSize} Mo)</p>
+                    <input 
+                      ref={fileInputRef} 
+                      type="file" 
+                      accept="image/*" 
+                      onChange={handleFileUpload} 
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" 
+                    />
                   </>
                 ) : !showCropper ? (
                   <div className="relative">
                     <img src={capturePreview} alt="Capture" className="max-h-48 mx-auto rounded-lg" />
                     <div className="flex gap-2 justify-center mt-4">
-                      <button type="button" onClick={() => { setCapture(null); setCapturePreview(null); setOriginalImage(null); if (fileInputRef.current) fileInputRef.current.value = ''; }} className="bg-festival-red/20 text-festival-red px-4 py-2 rounded-lg hover:bg-festival-red/30 transition">Supprimer</button>
-                      <button type="button" onClick={() => setShowCropper(true)} className="bg-festival-yellow text-festival-black px-4 py-2 rounded-lg hover:bg-yellow-400 transition flex items-center gap-2"><Crop className="h-4 w-4" /> Recadrer</button>
+                      <button 
+                        type="button" 
+                        onClick={() => { 
+                          setCapture(null); 
+                          setCapturePreview(null); 
+                          setOriginalImage(null); 
+                          if (fileInputRef.current) fileInputRef.current.value = ''; 
+                        }} 
+                        className="bg-festival-red/20 text-festival-red px-4 py-2 rounded-lg hover:bg-festival-red/30 transition"
+                      >
+                        Supprimer
+                      </button>
+                      <button 
+                        type="button" 
+                        onClick={() => setShowCropper(true)} 
+                        className="bg-festival-yellow text-festival-black px-4 py-2 rounded-lg hover:bg-yellow-400 transition flex items-center gap-2"
+                      >
+                        <Crop className="h-4 w-4" /> Recadrer
+                      </button>
                     </div>
                   </div>
                 ) : null}
               </div>
-              {showCropper && originalImage && (
-                <div className="fixed inset-0 bg-black/95 z-50 flex items-center justify-center p-4">
-                  <div className="bg-festival-dark rounded-xl p-6 w-full max-w-3xl">
-                    <h3 className="text-xl font-bold text-white mb-2">Recadrer l'image</h3>
-                    <p className="text-gray-400 mb-2 text-sm">Ajustez le cadre pour ne garder que la zone du message de confirmation</p>
-                    <div className="flex gap-2 mb-4 justify-center">
-                      <button onClick={() => setAspectRatio(16/9)} className={`px-3 py-1 rounded-lg text-sm transition ${aspect === 16/9 ? 'bg-festival-yellow text-festival-black' : 'bg-festival-gray text-gray-400 hover:bg-festival-yellow/20'}`}>16:9 (Paysage)</button>
-                      <button onClick={() => setAspectRatio(9/16)} className={`px-3 py-1 rounded-lg text-sm transition ${aspect === 9/16 ? 'bg-festival-yellow text-festival-black' : 'bg-festival-gray text-gray-400 hover:bg-festival-yellow/20'}`}>9:16 (Portrait)</button>
-                      <button onClick={() => setAspectRatio(4/3)} className={`px-3 py-1 rounded-lg text-sm transition ${aspect === 4/3 ? 'bg-festival-yellow text-festival-black' : 'bg-festival-gray text-gray-400 hover:bg-festival-yellow/20'}`}>4:3</button>
-                      <button onClick={() => setAspectRatio(1/1)} className={`px-3 py-1 rounded-lg text-sm transition ${aspect === 1/1 ? 'bg-festival-yellow text-festival-black' : 'bg-festival-gray text-gray-400 hover:bg-festival-yellow/20'}`}>1:1 (Carré)</button>
-                      <button onClick={() => setAspectRatio(null)} className={`px-3 py-1 rounded-lg text-sm transition ${aspect === null ? 'bg-festival-yellow text-festival-black' : 'bg-festival-gray text-gray-400 hover:bg-festival-yellow/20'}`}>Libre</button>
-                    </div>
-                    <div className="relative h-96 mb-4 bg-festival-black rounded-lg overflow-hidden">
-                      <Cropper image={URL.createObjectURL(originalImage)} crop={crop} zoom={zoom} aspect={aspect} onCropChange={setCrop} onZoomChange={setZoom} onCropComplete={onCropComplete} />
-                    </div>
-                    <div className="flex gap-3 justify-end">
-                      <button onClick={keepOriginalImage} className="border border-festival-gray text-gray-300 px-6 py-2 rounded-lg hover:bg-festival-gray transition">Garder l'originale</button>
-                      <button onClick={() => setShowCropper(false)} className="border border-festival-gray text-gray-300 px-6 py-2 rounded-lg hover:bg-festival-gray transition">Annuler</button>
-                      <button onClick={createCroppedImage} className="bg-festival-yellow text-festival-black px-6 py-2 rounded-lg hover:bg-yellow-400 transition">Appliquer le recadrage</button>
-                    </div>
-                  </div>
+              
+              {ocrError && (
+                <div className="mt-3 p-3 bg-festival-red/10 border border-festival-red/30 rounded-lg">
+                  <p className="text-sm text-festival-red">{ocrError}</p>
                 </div>
               )}
             </div>
-            {validating && (
-              <div className="mb-6">
-                <div className="flex items-center justify-between mb-2"><span className="text-sm text-gray-400">{ocrStatus}</span><span className="text-sm text-festival-yellow">{ocrProgress}%</span></div>
-                <div className="w-full bg-festival-gray rounded-full h-2"><div className="bg-festival-yellow h-2 rounded-full transition-all duration-300" style={{ width: `${ocrProgress}%` }}></div></div>
+            
+            {/* Modal de recadrage */}
+            {showCropper && originalImage && (
+              <div className="fixed inset-0 bg-black/95 z-50 flex items-center justify-center p-4">
+                <div className="bg-festival-dark rounded-xl p-4 md:p-6 w-full max-w-3xl max-h-[90vh] overflow-y-auto">
+                  <h3 className="text-lg md:text-xl font-bold text-white mb-2">Recadrer l'image</h3>
+                  <p className="text-gray-400 mb-2 text-sm">Ajustez le cadre pour ne garder que la zone du message de confirmation</p>
+                  
+                  <div className="flex gap-2 mb-4 justify-center flex-wrap">
+                    <button onClick={() => setAspect(16/9)} className={`px-3 py-1 rounded-lg text-xs md:text-sm transition ${aspect === 16/9 ? 'bg-festival-yellow text-festival-black' : 'bg-festival-gray text-gray-400'}`}>16:9</button>
+                    <button onClick={() => setAspect(9/16)} className={`px-3 py-1 rounded-lg text-xs md:text-sm transition ${aspect === 9/16 ? 'bg-festival-yellow text-festival-black' : 'bg-festival-gray text-gray-400'}`}>9:16</button>
+                    <button onClick={() => setAspect(4/3)} className={`px-3 py-1 rounded-lg text-xs md:text-sm transition ${aspect === 4/3 ? 'bg-festival-yellow text-festival-black' : 'bg-festival-gray text-gray-400'}`}>4:3</button>
+                    <button onClick={() => setAspect(1/1)} className={`px-3 py-1 rounded-lg text-xs md:text-sm transition ${aspect === 1/1 ? 'bg-festival-yellow text-festival-black' : 'bg-festival-gray text-gray-400'}`}>1:1</button>
+                    <button onClick={() => setAspect(null)} className={`px-3 py-1 rounded-lg text-xs md:text-sm transition ${aspect === null ? 'bg-festival-yellow text-festival-black' : 'bg-festival-gray text-gray-400'}`}>Libre</button>
+                  </div>
+                  
+                  <div className="relative h-64 md:h-96 mb-4 bg-festival-black rounded-lg overflow-hidden">
+                    <Cropper 
+                      image={URL.createObjectURL(originalImage)} 
+                      crop={crop} 
+                      zoom={zoom} 
+                      aspect={aspect} 
+                      onCropChange={setCrop} 
+                      onZoomChange={setZoom} 
+                      onCropComplete={onCropComplete} 
+                    />
+                  </div>
+                  
+                  <div className="flex flex-col sm:flex-row gap-3 justify-end">
+                    <button onClick={keepOriginalImage} className="border border-festival-gray text-gray-300 px-6 py-3 rounded-lg hover:bg-festival-gray transition">
+                      Garder l'originale
+                    </button>
+                    <button onClick={() => setShowCropper(false)} className="border border-festival-gray text-gray-300 px-6 py-3 rounded-lg hover:bg-festival-gray transition">
+                      Annuler
+                    </button>
+                    <button onClick={createCroppedImage} className="bg-festival-yellow text-festival-black px-6 py-3 rounded-lg hover:bg-yellow-400 transition">
+                      Appliquer
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
+            
+            {/* Progression OCR */}
+            {validating && (
+              <div className="mb-6">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-sm text-gray-400">{ocrStatus}</span>
+                  <span className="text-sm text-festival-yellow">{ocrProgress}%</span>
+                </div>
+                <div className="w-full bg-festival-gray rounded-full h-2">
+                  <div className="bg-festival-yellow h-2 rounded-full transition-all duration-300" style={{ width: `${ocrProgress}%` }} />
+                </div>
+              </div>
+            )}
+            
             <div className="space-y-4">
-              <button onClick={contacterOrganisateur} className="w-full border border-festival-yellow text-festival-yellow py-3 rounded-lg hover:bg-festival-yellow/10 transition flex items-center justify-center gap-2"><MessageCircle className="h-5 w-5" /> Contacter l'organisateur</button>
-              <button onClick={validatePayment} disabled={!capture || validating || showCropper || networkError} className="w-full bg-festival-yellow text-festival-black font-bold py-4 rounded-lg hover:bg-yellow-400 transition disabled:opacity-50 disabled:cursor-not-allowed text-lg">
-                {validating ? (<div className="flex items-center justify-center gap-2"><Loader className="h-5 w-5 animate-spin" /> Analyse...</div>) : (`Valider mon paiement (${prixFinal.toLocaleString()} FCFA)`)}
+              <button 
+                onClick={contacterOrganisateur} 
+                className="w-full border border-festival-yellow text-festival-yellow py-3 rounded-lg hover:bg-festival-yellow/10 transition flex items-center justify-center gap-2"
+                style={{ minHeight: ADAPTIVE_CONFIG.buttonMinHeight }}
+              >
+                <MessageCircle className="h-5 w-5" /> Contacter l'organisateur
+              </button>
+              
+              <button 
+                onClick={validatePayment} 
+                disabled={!capture || validating || showCropper || networkError || isOffline} 
+                className="w-full bg-festival-yellow text-festival-black font-bold py-4 rounded-lg hover:bg-yellow-400 transition disabled:opacity-50 disabled:cursor-not-allowed text-base md:text-lg"
+                style={{ minHeight: ADAPTIVE_CONFIG.buttonMinHeight }}
+              >
+                {validating ? (
+                  <div className="flex items-center justify-center gap-2">
+                    <Loader className="h-5 w-5 animate-spin" /> Analyse...
+                  </div>
+                ) : isOffline ? (
+                  <div className="flex items-center justify-center gap-2">
+                    <WifiOff className="h-5 w-5" /> Pas de connexion
+                  </div>
+                ) : (
+                  `Valider mon paiement (${prixFinal.toLocaleString()} FCFA)`
+                )}
               </button>
             </div>
           </div>
         )}
 
+        {/* ÉTAPE 3 : SUCCÈS */}
         {step === 3 && validationResult?.success && (
-          <div className="bg-festival-dark rounded-xl p-8 border border-festival-gray text-center">
-            <div className="w-20 h-20 bg-green-500/20 rounded-full flex items-center justify-center mx-auto mb-6"><CheckCircle className="h-10 w-10 text-green-500" /></div>
-            <h2 className="text-2xl font-bold text-white mb-2">Paiement validé !</h2>
-            <p className="text-gray-400 mb-6">Votre ticket {ticketType?.nom} est prêt.{economie > 0 && (<span className="block text-green-500 text-sm mt-1">Félicitations ! Vous avez économisé {economie.toLocaleString()} FCFA.</span>)}</p>
-            <button onClick={handleComplete} className="w-full bg-festival-yellow text-festival-black font-bold py-4 rounded-lg hover:bg-yellow-400 transition text-lg">Voir mon ticket</button>
-            <button onClick={contacterOrganisateur} className="w-full mt-4 border border-festival-gray text-gray-400 py-3 rounded-lg hover:text-festival-yellow transition">Contacter l'organisateur</button>
+          <div className="bg-festival-dark rounded-xl p-6 md:p-8 border border-festival-gray text-center">
+            <div className="w-16 md:w-20 h-16 md:h-20 bg-green-500/20 rounded-full flex items-center justify-center mx-auto mb-6">
+              <CheckCircle className="h-8 md:h-10 w-8 md:w-10 text-green-500" />
+            </div>
+            <h2 className="text-xl md:text-2xl font-bold text-white mb-2">Paiement validé !</h2>
+            <p className="text-gray-400 mb-6 text-sm md:text-base">
+              Votre ticket {ticketType?.nom} est prêt.
+              {economie > 0 && (
+                <span className="block text-green-500 text-sm mt-1">
+                  Félicitations ! Vous avez économisé {economie.toLocaleString()} FCFA.
+                </span>
+              )}
+            </p>
+            <p className="text-yellow-500 text-xs md:text-sm mb-4 flex items-center justify-center gap-2">
+              <Loader className="h-3 w-3 md:h-4 md:w-4 animate-spin" />
+              Redirection vers votre ticket...
+            </p>
+            <button 
+              onClick={handleComplete} 
+              className="w-full bg-festival-yellow text-festival-black font-bold py-4 rounded-lg hover:bg-yellow-400 transition text-base md:text-lg"
+              style={{ minHeight: ADAPTIVE_CONFIG.buttonMinHeight }}
+            >
+              Voir mon ticket
+            </button>
+            <p className="text-xs text-gray-500 mt-4">
+              Si la redirection ne fonctionne pas, cliquez sur le bouton ci-dessus.
+            </p>
           </div>
         )}
       </div>

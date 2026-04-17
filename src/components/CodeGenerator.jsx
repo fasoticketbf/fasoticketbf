@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { X, Loader, Upload, Copy, Check, Users, Sparkles, Award, Ticket, Calendar, Clock, AlertCircle, Trash2, Download, RefreshCw, Search, Code, Lock, Crown, Shield } from 'lucide-react';
-import { supabase, invalidateCache, verifierLimite, getNombreCodesGeneres } from '../lib/supabase';
+import { X, Loader, Upload, Copy, Check, Users, Sparkles, Award, Ticket, Calendar, Clock, AlertCircle, Trash2, Download, RefreshCw, Search, Code, Lock, Crown, Shield, WifiOff } from 'lucide-react';
+import { supabase, executeWithRetry, invalidateCache, verifierLimite, getNombreCodesGeneres } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { 
   formatLocalDate, 
@@ -13,41 +13,97 @@ import {
 } from '../utils/dateFormatter';
 import toast from 'react-hot-toast';
 
+// =====================================================
+// COMPRESSION D'IMAGE AVEC GESTION D'ERREURS ROBUSTE
+// =====================================================
 const compressImage = async (file, maxSizeMB = 1) => {
   return new Promise((resolve, reject) => {
     try {
+      // Validation initiale
+      if (!file || !(file instanceof File)) {
+        reject(new Error('Fichier invalide'));
+        return;
+      }
+
       if (file.size <= maxSizeMB * 1024 * 1024) {
         resolve(file);
         return;
       }
 
       const reader = new FileReader();
-      reader.readAsDataURL(file);
       
+      // Timeout de sécurité pour éviter blocage indéfini
+      const timeout = setTimeout(() => {
+        reader.abort();
+        reject(new Error('Timeout lors de la lecture du fichier'));
+      }, 30000);
+
       reader.onload = (event) => {
-        const img = new Image();
-        img.src = event.target.result;
+        clearTimeout(timeout);
         
+        if (!event.target?.result) {
+          reject(new Error('Erreur de lecture du fichier'));
+          return;
+        }
+
+        const img = new Image();
+        
+        const imgTimeout = setTimeout(() => {
+          img.src = '';
+          reject(new Error('Timeout lors du chargement de l\'image'));
+        }, 30000);
+
         img.onload = () => {
+          clearTimeout(imgTimeout);
+          
           try {
             const canvas = document.createElement('canvas');
             let width = img.width;
             let height = img.height;
+            
+            // Validation des dimensions
+            if (width === 0 || height === 0) {
+              reject(new Error('Image corrompue ou invalide'));
+              return;
+            }
+            
             const ratio = Math.sqrt((maxSizeMB * 1024 * 1024) / file.size);
             width = Math.floor(width * ratio);
             height = Math.floor(height * ratio);
+            
+            // Dimensions minimales
+            width = Math.max(width, 100);
+            height = Math.max(height, 100);
+            
             canvas.width = width;
             canvas.height = height;
+            
             const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              reject(new Error('Impossible de créer le contexte canvas'));
+              return;
+            }
+            
             ctx.drawImage(img, 0, 0, width, height);
             
             let quality = 0.9;
+            const maxAttempts = 10;
+            let attempts = 0;
+            
             const compress = () => {
+              attempts++;
+              
               canvas.toBlob((blob) => {
                 if (!blob) {
-                  reject(new Error('Échec de la compression'));
+                  if (attempts >= maxAttempts) {
+                    reject(new Error('Échec de la compression après plusieurs tentatives'));
+                  } else {
+                    quality -= 0.1;
+                    canvas.toBlob(compress, file.type, quality);
+                  }
                   return;
                 }
+                
                 if (blob.size <= maxSizeMB * 1024 * 1024 || quality <= 0.1) {
                   const compressedFile = new File([blob], file.name, {
                     type: file.type,
@@ -60,32 +116,66 @@ const compressImage = async (file, maxSizeMB = 1) => {
                 }
               }, file.type, quality);
             };
+            
             compress();
           } catch (error) {
             reject(error);
           }
         };
-        img.onerror = () => reject(new Error('Erreur de chargement image'));
+        
+        img.onerror = () => {
+          clearTimeout(imgTimeout);
+          reject(new Error('Format d\'image non supporté ou fichier corrompu'));
+        };
+        
+        img.src = event.target.result;
       };
-      reader.onerror = () => reject(new Error('Erreur de lecture fichier'));
+      
+      reader.onerror = () => {
+        clearTimeout(timeout);
+        reject(new Error('Erreur de lecture du fichier'));
+      };
+      
+      reader.readAsDataURL(file);
+      
     } catch (error) {
       reject(error);
     }
   });
 };
 
+// =====================================================
+// GÉNÉRATION DE CODE UNIQUE AVEC VÉRIFICATION ROBUSTE
+// =====================================================
 const generateUniqueCode = () => {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ0123456789';
   let code = '';
+  // Utilisation de crypto pour plus de sécurité si disponible
+  const getRandomValue = () => {
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      const array = new Uint8Array(1);
+      crypto.getRandomValues(array);
+      return array[0] / 255;
+    }
+    return Math.random();
+  };
+  
   for (let i = 0; i < 24; i++) {
-    code += chars.charAt(Math.floor(Math.random() * chars.length));
+    const randomIndex = Math.floor(getRandomValue() * chars.length);
+    code += chars.charAt(randomIndex);
   }
   return code;
 };
 
+// =====================================================
+// COMPOSANT PRINCIPAL
+// =====================================================
 export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodesGenerated }) {
   const { profile, plan, upgradeToPremium } = useAuth();
+  
+  // ========== ÉTATS ==========
   const [loading, setLoading] = useState(false);
+  const [networkError, setNetworkError] = useState(false);
   const [generatedCodes, setGeneratedCodes] = useState([]);
   const [existingCodes, setExistingCodes] = useState([]);
   const [loadingExisting, setLoadingExisting] = useState(false);
@@ -124,26 +214,62 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
   
   const [validationErrors, setValidationErrors] = useState({});
   
-  // États pour le fuseau horaire
   const [userTimeZone, setUserTimeZone] = useState('');
   const [userUTCOffset, setUserUTCOffset] = useState('');
   
+  // ========== REFS ==========
   const modalRef = useRef(null);
   const generateInProgress = useRef(false);
   const mountedRef = useRef(true);
+  const abortControllerRef = useRef(null);
+  const retryTimeoutRef = useRef(null);
+  const networkCheckIntervalRef = useRef(null);
 
+  // =====================================================
+  // INITIALISATION ET NETTOYAGE
+  // =====================================================
   useEffect(() => {
     mountedRef.current = true;
-    // Détecter le fuseau horaire
     setUserTimeZone(getUserTimeZone());
     setUserUTCOffset(getUserUTCOffset());
+    
+    // Surveillance de la connexion réseau
+    const handleOffline = () => setNetworkError(true);
+    const handleOnline = () => {
+      setNetworkError(false);
+      if (isOpen && organisateurId) {
+        fetchExistingCodes();
+        fetchEvenements();
+      }
+    };
+    
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    
     return () => {
       mountedRef.current = false;
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      if (retryTimeoutRef.current) {
+        clearTimeout(retryTimeoutRef.current);
+      }
+      if (networkCheckIntervalRef.current) {
+        clearInterval(networkCheckIntervalRef.current);
+      }
     };
   }, []);
 
   useEffect(() => {
     if (isOpen && organisateurId) {
+      // Annuler toute requête en cours
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      abortControllerRef.current = new AbortController();
+      
       fetchExistingCodes();
       fetchEvenements();
       verifierLimiteCodes();
@@ -152,19 +278,42 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
         expires_at: getDefaultExpiryDateLocal(30)
       }));
       setValidationErrors({});
+      setNetworkError(!navigator.onLine);
     }
+    
+    return () => {
+      if (abortControllerRef.current && !isOpen) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+    };
   }, [isOpen, organisateurId, activeTab]);
 
+  // =====================================================
+  // VÉRIFICATION DES LIMITES
+  // =====================================================
   const verifierLimiteCodes = async () => {
-    if (organisateurId) {
-      const actuel = await getNombreCodesGeneres(organisateurId);
+    if (!organisateurId) return;
+    
+    try {
+      const actuel = await executeWithRetry(async () => {
+        return await getNombreCodesGeneres(organisateurId);
+      });
+      
+      if (!mountedRef.current) return;
+      
       setCodesActuels(actuel);
       const max = plan?.codes_max === 999999 ? 999999 : (plan?.codes_max || 5);
       setMaxCodes(max);
       setLimiteAtteinte(actuel >= max);
+    } catch (error) {
+      console.error('Erreur vérification limites:', error);
     }
   };
 
+  // =====================================================
+  // GESTION DU CLIC EXTÉRIEUR
+  // =====================================================
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (modalRef.current && !modalRef.current.contains(e.target) && isOpen && !loading && !uploadingImage && generatedCodes.length === 0) {
@@ -175,6 +324,9 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isOpen, loading, uploadingImage, generatedCodes]);
 
+  // =====================================================
+  // GESTION DU SCROLL BODY
+  // =====================================================
   useEffect(() => {
     if (isOpen) {
       document.body.style.overflow = 'hidden';
@@ -186,58 +338,98 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
     };
   }, [isOpen]);
 
+  // =====================================================
+  // CHARGEMENT DES ÉVÉNEMENTS
+  // =====================================================
   const fetchEvenements = useCallback(async () => {
     if (!organisateurId) return;
     
     try {
       setLoadingEvenements(true);
+      
       const now = new Date().toISOString();
       
-      const { data, error } = await supabase
-        .from('evenements')
-        .select('id, nom, affiche_url')
-        .eq('organisateur_id', organisateurId)
-        .eq('est_actif', true)
-        .gte('date_event', now)
-        .order('date_event', { ascending: true });
-
-      if (error) throw error;
-      if (mountedRef.current) setEvenements(data || []);
+      const result = await executeWithRetry(async () => {
+        const { data, error } = await supabase
+          .from('evenements')
+          .select('id, nom, affiche_url')
+          .eq('organisateur_id', organisateurId)
+          .eq('est_actif', true)
+          .gte('date_event', now)
+          .order('date_event', { ascending: true });
+        
+        if (error) throw error;
+        return data;
+      });
+      
+      if (!mountedRef.current) return;
+      
+      setEvenements(result || []);
     } catch (error) {
       console.error('Erreur chargement événements:', error);
+      if (error.name !== 'AbortError') {
+        toast.error('Erreur lors du chargement des événements');
+      }
     } finally {
-      if (mountedRef.current) setLoadingEvenements(false);
+      if (mountedRef.current) {
+        setLoadingEvenements(false);
+      }
     }
   }, [organisateurId]);
 
+  // =====================================================
+  // CHARGEMENT DES CODES EXISTANTS
+  // =====================================================
   const fetchExistingCodes = useCallback(async () => {
     if (!organisateurId) return;
     
     try {
       setLoadingExisting(true);
       
-      // Forcer la désactivation des codes expirés avant de les afficher
-      await supabase.rpc('disable_expired_codes');
+      // D'abord, forcer la désactivation des codes expirés
+      await executeWithRetry(async () => {
+        const { error } = await supabase.rpc('disable_expired_codes');
+        if (error) console.warn('Erreur désactivation codes expirés:', error);
+      });
       
-      const { data, error } = await supabase
-        .from('codes')
-        .select('*')
-        .eq('organisateur_id', organisateurId)
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-      if (mountedRef.current) setExistingCodes(data || []);
+      const result = await executeWithRetry(async () => {
+        const { data, error } = await supabase
+          .from('codes')
+          .select('*')
+          .eq('organisateur_id', organisateurId)
+          .order('created_at', { ascending: false });
+        
+        if (error) throw error;
+        return data;
+      });
+      
+      if (!mountedRef.current) return;
+      
+      setExistingCodes(result || []);
       await verifierLimiteCodes();
     } catch (error) {
       console.error('Erreur chargement codes:', error);
-      toast.error('Erreur lors du chargement des codes');
+      if (error.name !== 'AbortError') {
+        toast.error('Erreur lors du chargement des codes');
+      }
     } finally {
-      if (mountedRef.current) setLoadingExisting(false);
+      if (mountedRef.current) {
+        setLoadingExisting(false);
+      }
     }
   }, [organisateurId]);
 
+  // =====================================================
+  // FERMETURE DU MODAL
+  // =====================================================
   const handleClose = () => {
-    if (!loading && !uploadingImage) {
+    if (!loading && !uploadingImage && !uploadingIdentite) {
+      // Annuler les requêtes en cours
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+      
       setGeneratedCodes([]);
       setImageFile(null);
       setImagePreview(null);
@@ -259,17 +451,23 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
     }
   };
 
+  // =====================================================
+  // GESTION DES UPLOADS D'IMAGES
+  // =====================================================
   const handleImageUpload = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
     
-    if (file.size > 2 * 1024 * 1024) {
-      toast.error('L\'image ne doit pas dépasser 2 Mo');
+    // Validation
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('L\'image ne doit pas dépasser 5 Mo');
+      e.target.value = '';
       return;
     }
     
     if (!file.type.startsWith('image/')) {
-      toast.error('Veuillez uploader une image');
+      toast.error('Veuillez uploader une image valide');
+      e.target.value = '';
       return;
     }
     
@@ -284,13 +482,16 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
     const file = e.target.files[0];
     if (!file) return;
     
-    if (file.size > 2 * 1024 * 1024) {
-      toast.error('L\'image ne doit pas dépasser 2 Mo');
+    // Validation
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('L\'image ne doit pas dépasser 5 Mo');
+      e.target.value = '';
       return;
     }
     
     if (!file.type.startsWith('image/')) {
-      toast.error('Veuillez uploader une image');
+      toast.error('Veuillez uploader une image valide');
+      e.target.value = '';
       return;
     }
     
@@ -301,44 +502,73 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
     setValidationErrors(prev => ({ ...prev, identite: undefined }));
   };
 
+  // =====================================================
+  // UPLOAD VERS SUPABASE AVEC RETRY
+  // =====================================================
   const uploadImage = async (file, folder) => {
-    try {
-      const compressedFile = await compressImage(file, 1);
-      const fileExt = compressedFile.name.split('.').pop();
-      const fileName = `code-${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`;
-      const filePath = `${folder}/${fileName}`;
-      
-      const { error: uploadError } = await supabase.storage
-        .from('evenements')
-        .upload(filePath, compressedFile);
-      
-      if (uploadError) throw uploadError;
-      
-      const { data: { publicUrl } } = supabase.storage
-        .from('evenements')
-        .getPublicUrl(filePath);
-      
-      return publicUrl;
-    } catch (error) {
-      console.error('Erreur upload image:', error);
-      throw error;
+    let attempts = 0;
+    const maxAttempts = 3;
+    
+    while (attempts < maxAttempts) {
+      try {
+        attempts++;
+        
+        const compressedFile = await compressImage(file, 1);
+        const fileExt = compressedFile.name.split('.').pop();
+        const fileName = `code-${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`;
+        const filePath = `${folder}/${fileName}`;
+        
+        const { error: uploadError } = await supabase.storage
+          .from('evenements')
+          .upload(filePath, compressedFile, {
+            cacheControl: '3600',
+            upsert: false
+          });
+        
+        if (uploadError) {
+          if (uploadError.message?.includes('network') && attempts < maxAttempts) {
+            await new Promise(resolve => setTimeout(resolve, 1000 * attempts));
+            continue;
+          }
+          throw uploadError;
+        }
+        
+        const { data: { publicUrl } } = supabase.storage
+          .from('evenements')
+          .getPublicUrl(filePath);
+        
+        return publicUrl;
+        
+      } catch (error) {
+        if (attempts >= maxAttempts) {
+          console.error('Erreur upload image après plusieurs tentatives:', error);
+          throw error;
+        }
+        await new Promise(resolve => setTimeout(resolve, 1000 * attempts));
+      }
     }
+    
+    throw new Error('Échec de l\'upload après plusieurs tentatives');
   };
 
-  const handleUpgradeClick = () => {
-    setShowUpgradeModal(false);
-    upgradeToPremium();
-  };
-
+  // =====================================================
+  // VALIDATION DU FORMULAIRE
+  // =====================================================
   const validateForm = () => {
     const errors = {};
     
     if (!formData.nom.trim()) {
       errors.nom = 'Le nom du badge/ticket est obligatoire';
+    } else if (formData.nom.trim().length < 2) {
+      errors.nom = 'Le nom doit contenir au moins 2 caractères';
+    } else if (formData.nom.trim().length > 100) {
+      errors.nom = 'Le nom ne peut pas dépasser 100 caractères';
     }
     
     if (!formData.utilisateur_nom.trim()) {
       errors.utilisateur_nom = 'Le nom complet du bénéficiaire est obligatoire';
+    } else if (formData.utilisateur_nom.trim().length < 3) {
+      errors.utilisateur_nom = 'Le nom doit contenir au moins 3 caractères';
     }
     
     if (!formData.evenement_id) {
@@ -363,6 +593,12 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
         errors.expires_at = 'Date d\'expiration invalide';
       } else if (expiryDate <= now) {
         errors.expires_at = 'La date d\'expiration doit être dans le futur';
+      } else {
+        const maxDate = new Date();
+        maxDate.setFullYear(maxDate.getFullYear() + 2);
+        if (expiryDate > maxDate) {
+          errors.expires_at = 'La date d\'expiration ne peut pas dépasser 2 ans';
+        }
       }
     }
     
@@ -370,8 +606,18 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
     return Object.keys(errors).length === 0;
   };
 
+  // =====================================================
+  // GÉNÉRATION DU CODE
+  // =====================================================
   const handleGenerate = async (e) => {
     e.preventDefault();
+
+    // Vérification réseau
+    if (!navigator.onLine) {
+      toast.error('Pas de connexion internet. Veuillez réessayer.');
+      setNetworkError(true);
+      return;
+    }
 
     if (limiteAtteinte) {
       toast.error(`Vous avez atteint la limite de ${maxCodes === 999999 ? 'illimitée' : maxCodes} codes.`);
@@ -394,15 +640,18 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
     setLoading(true);
 
     try {
-      let imageUrl = await uploadImage(imageFile, 'codes');
-      let identiteUrl = await uploadImage(identiteFile, 'identites');
+      // Upload des images avec retry
+      const [imageUrl, identiteUrl] = await Promise.all([
+        uploadImage(imageFile, 'codes'),
+        uploadImage(identiteFile, 'identites')
+      ]);
       
       const baseUrl = window.location.origin;
       const existingCodeSet = new Set(existingCodes.map(c => c.code));
       
       let newCode;
       let attempts = 0;
-      const maxAttempts = 10;
+      const maxAttempts = 20;
       
       do {
         newCode = generateUniqueCode();
@@ -412,7 +661,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
         }
       } while (existingCodeSet.has(newCode));
       
-      // Convertir la date locale en UTC pour la base de données
+      // Convertir la date locale en UTC
       const expiresAtUTC = localToUTC(formData.expires_at);
       
       const codeToInsert = {
@@ -435,21 +684,23 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
         updated_at: new Date().toISOString()
       };
 
-      const { data, error: insertError } = await supabase
-        .from('codes')
-        .insert(codeToInsert)
-        .select();
-
-      if (insertError) {
-        if (insertError.code === '23505') {
-          toast.error('Conflit de code unique. Veuillez réessayer.');
-          return;
+      const result = await executeWithRetry(async () => {
+        const { data, error } = await supabase
+          .from('codes')
+          .insert(codeToInsert)
+          .select();
+        
+        if (error) {
+          if (error.code === '23505') {
+            throw new Error('Conflit de code unique. Veuillez réessayer.');
+          }
+          throw error;
         }
-        throw insertError;
-      }
+        return data;
+      });
 
-      if (data && data.length > 0) {
-        const codesWithUrls = data.map(code => ({
+      if (result && result.length > 0) {
+        const codesWithUrls = result.map(code => ({
           ...code,
           code_url: `${baseUrl}/redeem?code=${code.code}`
         }));
@@ -476,6 +727,9 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
     }
   };
 
+  // =====================================================
+  // SUPPRESSION D'UN CODE
+  // =====================================================
   const handleDeleteCode = async (codeId, codeValue) => {
     if (!window.confirm(`Êtes-vous sûr de vouloir supprimer le code "${codeValue}" ? Cette action est irréversible.`)) {
       return;
@@ -484,13 +738,15 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
     setDeletingId(codeId);
 
     try {
-      const { error } = await supabase
-        .from('codes')
-        .delete()
-        .eq('id', codeId)
-        .eq('organisateur_id', organisateurId);
-
-      if (error) throw error;
+      await executeWithRetry(async () => {
+        const { error } = await supabase
+          .from('codes')
+          .delete()
+          .eq('id', codeId)
+          .eq('organisateur_id', organisateurId);
+        
+        if (error) throw error;
+      });
 
       toast.success('Code supprimé avec succès');
       setExistingCodes(prev => prev.filter(c => c.id !== codeId));
@@ -507,6 +763,9 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
     }
   };
 
+  // =====================================================
+  // COPIE DANS LE PRESSE-PAPIER
+  // =====================================================
   const copyToClipboard = async (text, index) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -514,7 +773,16 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
       toast.success('Code copié !');
       setTimeout(() => setCopiedIndex(null), 2000);
     } catch (err) {
-      toast.error('Erreur lors de la copie');
+      // Fallback pour navigateurs anciens
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      toast.success('Code copié !');
+      setCopiedIndex(index);
+      setTimeout(() => setCopiedIndex(null), 2000);
     }
   };
 
@@ -524,11 +792,19 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
       await navigator.clipboard.writeText(allCodes);
       toast.success(`Code copié !`);
     } catch (err) {
-      toast.error('Erreur lors de la copie');
+      const textarea = document.createElement('textarea');
+      textarea.value = allCodes;
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      toast.success(`Code copié !`);
     }
   };
 
-  // Formatage d'une date pour affichage (dans le fuseau local)
+  // =====================================================
+  // FORMATAGE DES DATES
+  // =====================================================
   const formatDate = (date) => {
     if (!date) return '';
     return formatLocalDate(date, {
@@ -540,16 +816,20 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
     });
   };
 
-  // Vérifier si un code est expiré (en temps réel local)
+  // =====================================================
+  // VÉRIFICATION D'EXPIRATION ET D'UTILISATION
+  // =====================================================
   const isCodeExpiredNow = (expiresAt) => {
     return isExpired(expiresAt);
   };
 
-  // Vérifier si un code est utilisé
   const isCodeUsedNow = (utilisationsRestantes) => {
     return utilisationsRestantes <= 0;
   };
 
+  // =====================================================
+  // FILTRAGE DES CODES
+  // =====================================================
   const filteredCodes = existingCodes.filter(code => {
     const matchesSearch = code.code?.toLowerCase().includes(searchTerm.toLowerCase()) ||
                          code.nom?.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -570,10 +850,25 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
     handleClose();
   };
 
+  const handleUpgradeClick = () => {
+    setShowUpgradeModal(false);
+    upgradeToPremium();
+  };
+
+  const handleRetryConnection = () => {
+    setNetworkError(false);
+    fetchExistingCodes();
+    fetchEvenements();
+  };
+
+  // =====================================================
+  // RENDU
+  // =====================================================
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4">
+      {/* Modal d'upgrade */}
       {showUpgradeModal && (
         <div className="fixed inset-0 bg-black/80 z-[60] flex items-center justify-center p-4">
           <div className="bg-festival-dark rounded-xl p-6 max-w-md w-full border border-festival-gray">
@@ -608,10 +903,22 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
         </div>
       )}
 
+      {/* Message d'erreur réseau */}
+      {networkError && (
+        <div className="fixed top-20 left-1/2 transform -translate-x-1/2 z-[70] bg-festival-red/90 text-white px-6 py-3 rounded-lg shadow-lg flex items-center gap-3">
+          <WifiOff className="h-5 w-5" />
+          <span>Connexion internet perdue</span>
+          <button onClick={handleRetryConnection} className="ml-4 bg-white text-festival-red px-3 py-1 rounded-lg text-sm font-bold hover:bg-gray-100 transition">
+            Réessayer
+          </button>
+        </div>
+      )}
+
       <div 
         ref={modalRef}
         className="bg-festival-dark rounded-xl w-full max-w-4xl max-h-[90vh] overflow-y-auto border border-festival-gray"
       >
+        {/* En-tête avec onglets */}
         <div className="flex justify-between items-center p-6 border-b border-festival-gray sticky top-0 bg-festival-dark z-10">
           <div className="flex items-center gap-4">
             <div className="flex gap-2 bg-festival-black rounded-lg p-1">
@@ -641,17 +948,19 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
           </div>
           <button
             onClick={handleClose}
-            disabled={loading || uploadingImage}
+            disabled={loading || uploadingImage || uploadingIdentite}
             className="text-gray-400 hover:text-white transition disabled:opacity-50"
           >
             <X className="h-6 w-6" />
           </button>
         </div>
 
+        {/* Onglet Génération */}
         {activeTab === 'generate' && (
           <div className="p-6">
             {generatedCodes.length === 0 ? (
               <form onSubmit={handleGenerate} className="space-y-6">
+                {/* Information sur les limites */}
                 <div className="bg-festival-yellow/10 border border-festival-yellow/30 rounded-lg p-3 mb-4">
                   <p className="text-sm text-gray-300 flex items-center gap-2">
                     <Shield className="h-4 w-4 text-festival-yellow" />
@@ -662,6 +971,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
                   </p>
                 </div>
 
+                {/* Type de code */}
                 <div>
                   <label className="block text-gray-300 mb-2">Type *</label>
                   <div className="flex gap-4">
@@ -692,6 +1002,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
                   </div>
                 </div>
 
+                {/* Événement */}
                 <div>
                   <label className="block text-gray-300 mb-2">
                     Événement *
@@ -726,6 +1037,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
                   )}
                 </div>
 
+                {/* Nom du code */}
                 <div>
                   <label className="block text-gray-300 mb-2">
                     Nom du {formData.type} *
@@ -737,12 +1049,14 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
                     placeholder={formData.type === 'badge' ? 'Ex: Staff VIP' : 'Ex: Ticket VIP'}
                     className={`w-full bg-festival-black text-white px-4 py-3 rounded-lg border ${validationErrors.nom ? 'border-festival-red' : 'border-festival-gray'} focus:border-festival-yellow focus:outline-none`}
                     required
+                    maxLength={100}
                   />
                   {validationErrors.nom && (
                     <p className="text-festival-red text-xs mt-1">{validationErrors.nom}</p>
                   )}
                 </div>
 
+                {/* Bénéficiaire */}
                 <div>
                   <label className="block text-gray-300 mb-2">
                     Nom complet du bénéficiaire <span className="text-festival-red">*</span>
@@ -763,6 +1077,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
                   </p>
                 </div>
 
+                {/* Image du ticket */}
                 <div>
                   <label className="block text-gray-300 mb-2">
                     Image du {formData.type} (format horizontal recommandé) <span className="text-festival-red">*</span>
@@ -775,6 +1090,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
                           alt="Aperçu" 
                           className="max-h-40 mx-auto rounded-lg object-contain"
                           style={{ maxWidth: '100%', height: 'auto' }}
+                          loading="lazy"
                         />
                         <button
                           type="button"
@@ -794,7 +1110,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
                       <>
                         <Upload className="h-10 w-10 text-gray-500 mx-auto mb-2" />
                         <p className="text-gray-400 text-sm">Cliquez pour uploader une image</p>
-                        <p className="text-xs text-gray-500 mt-1">PNG, JPG (max 2 Mo) - Format horizontal recommandé</p>
+                        <p className="text-xs text-gray-500 mt-1">PNG, JPG (max 5 Mo) - Format horizontal recommandé</p>
                         <input
                           type="file"
                           accept="image/*"
@@ -816,6 +1132,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
                   )}
                 </div>
 
+                {/* Photo d'identité */}
                 <div>
                   <label className="block text-gray-300 mb-2">
                     Photo de la pièce d'identité (recto) <span className="text-festival-red">*</span>
@@ -827,6 +1144,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
                           src={identitePreview} 
                           alt="Pièce d'identité" 
                           className="max-h-32 mx-auto rounded-lg object-contain"
+                          loading="lazy"
                         />
                         <button
                           type="button"
@@ -846,7 +1164,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
                       <>
                         <Shield className="h-10 w-10 text-gray-500 mx-auto mb-2" />
                         <p className="text-gray-400 text-sm">Cliquez pour uploader la photo (recto)</p>
-                        <p className="text-xs text-gray-500 mt-1">PNG, JPG (max 2 Mo)</p>
+                        <p className="text-xs text-gray-500 mt-1">PNG, JPG (max 5 Mo)</p>
                         <input
                           type="file"
                           accept="image/*"
@@ -871,6 +1189,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
                   </p>
                 </div>
 
+                {/* Rôle */}
                 <div>
                   <label className="block text-gray-300 mb-2">Rôle (optionnel)</label>
                   <input
@@ -879,9 +1198,11 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
                     onChange={(e) => setFormData({...formData, role: e.target.value})}
                     placeholder="Ex: Barman VIP, Responsable sécurité..."
                     className="w-full bg-festival-black text-white px-4 py-3 rounded-lg border border-festival-gray focus:border-festival-yellow focus:outline-none"
+                    maxLength={50}
                   />
                 </div>
 
+                {/* Campagne */}
                 <div>
                   <label className="block text-gray-300 mb-2">Campagne *</label>
                   <select
@@ -896,6 +1217,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
                   </select>
                 </div>
 
+                {/* Description */}
                 <div>
                   <label className="block text-gray-300 mb-2">Description (optionnel)</label>
                   <textarea
@@ -904,9 +1226,11 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
                     placeholder="Description du badge/ticket..."
                     rows="2"
                     className="w-full bg-festival-black text-white px-4 py-3 rounded-lg border border-festival-gray focus:border-festival-yellow focus:outline-none resize-none"
+                    maxLength={500}
                   />
                 </div>
 
+                {/* Date d'expiration */}
                 <div>
                   <label className="block text-gray-300 mb-2">
                     Date d'expiration <span className="text-festival-red">*</span>
@@ -930,6 +1254,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
                   </p>
                 </div>
 
+                {/* Note importante */}
                 <div className="bg-festival-yellow/10 border border-festival-yellow/30 rounded-lg p-4">
                   <div className="flex gap-3">
                     <AlertCircle className="h-5 w-5 text-festival-yellow flex-shrink-0" />
@@ -948,9 +1273,10 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
                   </div>
                 </div>
 
+                {/* Bouton de génération */}
                 <button
                   type="submit"
-                  disabled={loading || uploadingImage || uploadingIdentite || limiteAtteinte}
+                  disabled={loading || uploadingImage || uploadingIdentite || limiteAtteinte || networkError}
                   className="w-full bg-festival-yellow text-festival-black font-bold py-4 rounded-lg hover:bg-yellow-400 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-lg"
                 >
                   {loading ? (
@@ -1065,6 +1391,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
           </div>
         )}
 
+        {/* Onglet Liste des codes */}
         {activeTab === 'list' && (
           <div className="p-6">
             <div className="flex justify-between items-center mb-4">
@@ -1072,7 +1399,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
               <div className="flex gap-2">
                 <button
                   onClick={fetchExistingCodes}
-                  disabled={loadingExisting}
+                  disabled={loadingExisting || networkError}
                   className="text-festival-yellow hover:text-yellow-400 transition text-sm flex items-center gap-1"
                 >
                   {loadingExisting ? <Loader className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
@@ -1081,6 +1408,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
               </div>
             </div>
 
+            {/* Information limites */}
             <div className="bg-festival-yellow/10 border border-festival-yellow/30 rounded-lg p-3 mb-4">
               <p className="text-sm text-gray-300 flex items-center gap-2">
                 <Shield className="h-4 w-4 text-festival-yellow" />
@@ -1094,6 +1422,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
               </p>
             </div>
 
+            {/* Filtres */}
             <div className="flex flex-col sm:flex-row gap-3 mb-4">
               <div className="flex-1 relative">
                 <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-500" />
@@ -1126,6 +1455,7 @@ export default function CodeGenerator({ isOpen, onClose, organisateurId, onCodes
               </select>
             </div>
 
+            {/* Liste des codes */}
             {loadingExisting ? (
               <div className="flex justify-center py-12">
                 <Loader className="h-8 w-8 text-festival-yellow animate-spin" />

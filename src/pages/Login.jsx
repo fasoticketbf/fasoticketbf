@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
@@ -12,13 +12,13 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState(null);
+  const [loginType, setLoginType] = useState('auto'); // 'auto', 'client', 'organisateur'
   const { signIn, user, profile, loading: authLoading, initialized, compteExpire, renouvelerCompte } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const redirectingRef = useRef(false);
   const toastShownRef = useRef(false);
   
-  // États pour la réinitialisation du mot de passe (méthode directe)
   const [showResetModal, setShowResetModal] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -38,7 +38,6 @@ export default function Login() {
                 new URLSearchParams(location.search).get('returnTo') || 
                 '/';
 
-  // Vérifier la force du mot de passe
   const checkPasswordStrength = (pwd) => {
     setPasswordStrength({
       hasMinLength: pwd.length >= 8,
@@ -54,15 +53,11 @@ export default function Login() {
     checkPasswordStrength(pwd);
   };
 
-  // =====================================================
-  // CORRECTION: RÉINITIALISATION DIRECTE DU MOT DE PASSE
-  // =====================================================
   const handleResetPassword = async (e) => {
     e.preventDefault();
     
     setResetError(null);
     
-    // Vérifier l'email
     if (!resetEmail.trim()) {
       setResetError('Veuillez entrer votre email');
       return;
@@ -74,7 +69,6 @@ export default function Login() {
       return;
     }
     
-    // Vérifier le mot de passe
     if (!newPassword) {
       setResetError('Veuillez entrer un nouveau mot de passe');
       return;
@@ -93,7 +87,7 @@ export default function Login() {
       return;
     }
     if (!passwordStrength.hasSpecial) {
-      setResetError('Le mot de passe doit contenir au moins un caractère spécial (!@#$%^&*(),.?":{}|<>)');
+      setResetError('Le mot de passe doit contenir au moins un caractère spécial');
       return;
     }
     
@@ -105,7 +99,34 @@ export default function Login() {
     setResetLoading(true);
     
     try {
-      // 1. Vérifier si l'utilisateur existe dans la table profiles
+      // Chercher d'abord dans client_reservations
+      const { data: clientData, error: clientError } = await supabase
+        .from('client_reservations')
+        .select('id, email')
+        .eq('email', resetEmail.trim())
+        .maybeSingle();
+      
+      if (!clientError && clientData) {
+        // Mettre à jour le mot de passe du client
+        const { error: updateError } = await supabase
+          .from('client_reservations')
+          .update({ password_hash: newPassword })
+          .eq('id', clientData.id);
+        
+        if (updateError) throw updateError;
+        
+        setResetSuccess(true);
+        toast.success('Mot de passe modifié avec succès !');
+        
+        setTimeout(() => {
+          closeResetModal();
+        }, 2000);
+        
+        setResetLoading(false);
+        return;
+      }
+      
+      // Chercher dans profiles (admin/organisateur)
       const { data: userData, error: userError } = await supabase
         .from('profiles')
         .select('id, email')
@@ -120,9 +141,6 @@ export default function Login() {
         return;
       }
       
-      console.log('✅ Utilisateur trouvé:', userData.id);
-      
-      // 2. Mettre à jour le mot de passe via l'API admin (service_role)
       const { error: updateError } = await supabaseAdmin.auth.admin.updateUserById(
         userData.id,
         { password: newPassword }
@@ -130,7 +148,6 @@ export default function Login() {
       
       if (updateError) throw updateError;
       
-      // 3. Mettre à jour la date du dernier changement dans profiles
       await supabase
         .from('profiles')
         .update({ last_password_change: new Date().toISOString() })
@@ -139,7 +156,6 @@ export default function Login() {
       setResetSuccess(true);
       toast.success('Mot de passe modifié avec succès !');
       
-      // Fermer le modal après 2 secondes
       setTimeout(() => {
         closeResetModal();
       }, 2000);
@@ -180,7 +196,6 @@ export default function Login() {
     setPasswordStrength({ hasMinLength: false, hasUpperCase: false, hasLowerCase: false, hasSpecial: false });
   };
 
-  // Vérifier l'expiration du compte après connexion
   useEffect(() => {
     if (!initialized || authLoading || redirectingRef.current) return;
     
@@ -229,6 +244,61 @@ export default function Login() {
     }
   }, [user, profile, initialized, authLoading, navigate, from, compteExpire, renouvelerCompte]);
 
+  // Vérifier si un client est déjà connecté via localStorage
+  useEffect(() => {
+    const clientId = localStorage.getItem('reservation_client_id');
+    if (clientId && !user) {
+      // Le client est connecté via le système de réservation
+      const redirectPath = localStorage.getItem('reservation_redirect_after_login') || '/reservation/boutique';
+      localStorage.removeItem('reservation_redirect_after_login');
+      navigate(redirectPath);
+    }
+  }, [user, navigate]);
+
+  const handleClientLogin = async (email, password) => {
+    try {
+      const { data, error } = await supabase.rpc('connecter_client_reservation', {
+        p_email: email.trim().toLowerCase(),
+        p_password: password
+      });
+      
+      if (error) throw error;
+      
+      if (data && data.success) {
+        // Stocker les informations du client
+        localStorage.setItem('reservation_client_id', data.client_id);
+        localStorage.setItem('reservation_client_email', data.email);
+        sessionStorage.setItem('reservation_client_id', data.client_id);
+        sessionStorage.setItem('reservation_client_email', data.email);
+        
+        // Récupérer le profil complet
+        const { data: profileData } = await supabase
+          .from('client_reservations')
+          .select('nom_complet, whatsapp')
+          .eq('id', data.client_id)
+          .single();
+        
+        if (profileData) {
+          localStorage.setItem('reservation_client_nom', profileData.nom_complet || '');
+          localStorage.setItem('reservation_client_whatsapp', profileData.whatsapp || '');
+        }
+        
+        toast.success('Connexion réussie !');
+        
+        const redirectPath = localStorage.getItem('reservation_redirect_after_login') || '/reservation/boutique';
+        localStorage.removeItem('reservation_redirect_after_login');
+        
+        navigate(redirectPath);
+        return { success: true, role: 'client' };
+      } else {
+        return { success: false, error: data?.error || 'Email ou mot de passe incorrect' };
+      }
+    } catch (error) {
+      console.error('Erreur connexion client:', error);
+      return { success: false, error: 'Email ou mot de passe incorrect' };
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     
@@ -236,59 +306,64 @@ export default function Login() {
     
     if (!email.trim()) {
       setError('Veuillez entrer votre email');
-      if (!toastShownRef.current) {
-        toastShownRef.current = true;
-        toast.error('Veuillez entrer votre email');
-        setTimeout(() => { toastShownRef.current = false; }, 3000);
-      }
       return;
     }
     
     if (!password.trim()) {
       setError('Veuillez entrer votre mot de passe');
-      if (!toastShownRef.current) {
-        toastShownRef.current = true;
-        toast.error('Veuillez entrer votre mot de passe');
-        setTimeout(() => { toastShownRef.current = false; }, 3000);
-      }
       return;
     }
     
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(email.trim())) {
       setError('Format d\'email invalide');
-      if (!toastShownRef.current) {
-        toastShownRef.current = true;
-        toast.error('Format d\'email invalide');
-        setTimeout(() => { toastShownRef.current = false; }, 3000);
-      }
       return;
     }
     
     setLoading(true);
     
     try {
-      const result = await signIn(email, password);
-      
-      if (!result.success) {
-        setError(result.error || 'Email ou mot de passe incorrect');
-      } else if (result.compteExpire) {
-        console.log('⚠️ Compte expiré détecté après connexion');
+      // Déterminer automatiquement le type de compte
+      if (loginType === 'auto') {
+        // Essayer d'abord la connexion client
+        const clientResult = await handleClientLogin(email, password);
+        
+        if (clientResult.success) {
+          setLoading(false);
+          return;
+        }
+        
+        // Si échec, essayer la connexion organisateur/admin
+        const result = await signIn(email, password);
+        
+        if (!result.success) {
+          setError(result.error || 'Email ou mot de passe incorrect');
+        } else if (result.compteExpire) {
+          console.log('⚠️ Compte expiré détecté après connexion');
+        }
+      } else if (loginType === 'client') {
+        const clientResult = await handleClientLogin(email, password);
+        
+        if (!clientResult.success) {
+          setError(clientResult.error || 'Email ou mot de passe incorrect');
+        }
+      } else {
+        const result = await signIn(email, password);
+        
+        if (!result.success) {
+          setError(result.error || 'Email ou mot de passe incorrect');
+        } else if (result.compteExpire) {
+          console.log('⚠️ Compte expiré détecté après connexion');
+        }
       }
     } catch (err) {
       console.error('Erreur de connexion:', err);
       setError('Une erreur est survenue lors de la connexion');
-      if (!toastShownRef.current) {
-        toastShownRef.current = true;
-        toast.error('Erreur de connexion');
-        setTimeout(() => { toastShownRef.current = false; }, 3000);
-      }
     } finally {
       setLoading(false);
     }
   };
 
-  // Affichage pendant la redirection
   if ((user && profile) && !authLoading && initialized && redirectingRef.current) {
     return (
       <div className="min-h-screen bg-festival-black flex items-center justify-center">
@@ -310,6 +385,43 @@ export default function Login() {
             </div>
             <h2 className="text-2xl font-bold text-white mb-2">Connexion</h2>
             <p className="text-gray-400">Accédez à votre espace</p>
+          </div>
+
+          {/* Sélecteur de type de connexion */}
+          <div className="flex gap-2 mb-6">
+            <button
+              type="button"
+              onClick={() => setLoginType('auto')}
+              className={`flex-1 py-2 rounded-lg text-sm font-medium transition ${
+                loginType === 'auto'
+                  ? 'bg-festival-yellow text-festival-black'
+                  : 'bg-festival-black text-gray-400 border border-festival-gray hover:text-white'
+              }`}
+            >
+              Auto
+            </button>
+            <button
+              type="button"
+              onClick={() => setLoginType('client')}
+              className={`flex-1 py-2 rounded-lg text-sm font-medium transition ${
+                loginType === 'client'
+                  ? 'bg-festival-yellow text-festival-black'
+                  : 'bg-festival-black text-gray-400 border border-festival-gray hover:text-white'
+              }`}
+            >
+              Client
+            </button>
+            <button
+              type="button"
+              onClick={() => setLoginType('organisateur')}
+              className={`flex-1 py-2 rounded-lg text-sm font-medium transition ${
+                loginType === 'organisateur'
+                  ? 'bg-festival-yellow text-festival-black'
+                  : 'bg-festival-black text-gray-400 border border-festival-gray hover:text-white'
+              }`}
+            >
+              Organisateur
+            </button>
           </div>
 
           {error && (
@@ -402,6 +514,9 @@ export default function Login() {
               <Link to="/" className="inline-block text-gray-400 hover:text-festival-yellow transition text-sm">
                 ← Retour à l'accueil
               </Link>
+              <Link to="/reservation/inscription" className="inline-block text-festival-yellow hover:text-yellow-400 transition text-sm font-medium">
+                📝 Créer un compte client
+              </Link>
               <Link to="/paiement" className="inline-block text-festival-yellow hover:text-yellow-400 transition text-sm font-medium">
                 🚀 Devenir organisateur
               </Link>
@@ -419,7 +534,7 @@ export default function Login() {
         </div>
       </div>
 
-      {/* Modal de réinitialisation du mot de passe - Version directe */}
+      {/* Modal de réinitialisation du mot de passe */}
       {showResetModal && (
         <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
           <div className="bg-festival-dark rounded-xl p-6 max-w-md w-full border border-festival-gray">
@@ -484,7 +599,7 @@ export default function Login() {
                     </p>
                     <p className="text-xs flex items-center gap-1">
                       {passwordStrength.hasSpecial ? <CheckCircle className="h-3 w-3 text-green-500" /> : <XCircle className="h-3 w-3 text-gray-500" />}
-                      <span className={passwordStrength.hasSpecial ? 'text-green-500' : 'text-gray-500'}>Au moins un caractère spécial (!@#$%^&*)</span>
+                      <span className={passwordStrength.hasSpecial ? 'text-green-500' : 'text-gray-500'}>Au moins un caractère spécial</span>
                     </p>
                   </div>
                 </div>

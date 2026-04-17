@@ -4,10 +4,11 @@ import { supabase } from '../lib/supabase';
 import { 
   Building2, Calendar, TrendingUp, Search, 
   ChevronLeft, ChevronRight, Loader, AlertCircle,
-  Award, Clock, Users
+  Award, Clock, Users, RefreshCw
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
+import toast from 'react-hot-toast';
 
 export default function Partenaires() {
   const [partenaires, setPartenaires] = useState([]);
@@ -29,7 +30,6 @@ export default function Partenaires() {
       setLoading(true);
       setError(null);
       
-      // Récupérer les partenaires depuis la table partenaires
       const { data: partenairesData, error: partenairesError } = await supabase
         .from('partenaires')
         .select('*')
@@ -44,12 +44,9 @@ export default function Partenaires() {
         return;
       }
 
-      // Pour chaque partenaire, récupérer les événements
       const partenairesAvecStats = await Promise.all(
         partenairesData.map(async (partenaire) => {
-          // Vérifier que l'organisateur_id existe et n'est pas null
           if (!partenaire.organisateur_id) {
-            console.warn('Partenaire sans organisateur_id:', partenaire.id);
             return {
               ...partenaire,
               nombre_evenements: partenaire.nombre_evenements || 0,
@@ -58,7 +55,6 @@ export default function Partenaires() {
             };
           }
 
-          // Récupérer les événements de cet organisateur
           const { data: events, error: eventsError } = await supabase
             .from('evenements')
             .select('id, date_event, nom')
@@ -81,7 +77,6 @@ export default function Partenaires() {
           const premierEvenement = eventsList.length > 0 ? eventsList[0].date_event : partenaire.premier_evenement;
           const dernierEvenement = eventsList.length > 0 ? eventsList[eventsList.length - 1].date_event : partenaire.dernier_evenement;
 
-          // Mettre à jour la table partenaires avec les nouvelles stats
           if (nombreEvenements !== partenaire.nombre_evenements || 
               premierEvenement !== partenaire.premier_evenement || 
               dernierEvenement !== partenaire.dernier_evenement) {
@@ -108,13 +103,13 @@ export default function Partenaires() {
       setPartenaires(partenairesAvecStats);
       setTotalPages(Math.ceil(partenairesAvecStats.length / PARTNERS_PER_PAGE));
       
-      // Calculer le total des événements de tous les partenaires
       const totalEvents = partenairesAvecStats.reduce((sum, p) => sum + (p.nombre_evenements || 0), 0);
       setTotalEvenements(totalEvents);
       
     } catch (error) {
       console.error('Erreur chargement partenaires:', error);
       setError(error.message);
+      toast.error('Erreur lors du chargement des partenaires');
     } finally {
       setLoading(false);
     }
@@ -160,6 +155,12 @@ export default function Partenaires() {
     }
   };
 
+  const handleRetry = () => {
+    setError(null);
+    setLoading(true);
+    fetchPartenaires();
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen bg-festival-black flex items-center justify-center">
@@ -180,9 +181,10 @@ export default function Partenaires() {
             <h2 className="text-xl font-bold text-white mb-2">Erreur de chargement</h2>
             <p className="text-gray-400 mb-4">{error}</p>
             <button
-              onClick={fetchPartenaires}
-              className="bg-festival-yellow text-festival-black px-6 py-2 rounded-lg font-bold hover:bg-yellow-400 transition"
+              onClick={handleRetry}
+              className="bg-festival-yellow text-festival-black px-6 py-2 rounded-lg font-bold hover:bg-yellow-400 transition flex items-center gap-2 mx-auto"
             >
+              <RefreshCw className="h-5 w-5" />
               Réessayer
             </button>
           </div>
@@ -194,7 +196,6 @@ export default function Partenaires() {
   return (
     <div className="min-h-screen bg-festival-black py-12">
       <div className="container mx-auto px-4">
-        {/* En-tête */}
         <div className="text-center mb-12">
           <div className="inline-block bg-festival-yellow/20 p-3 rounded-full mb-4">
             <Building2 className="h-8 w-8 text-festival-yellow" />
@@ -207,7 +208,6 @@ export default function Partenaires() {
           </p>
         </div>
 
-        {/* Statistiques */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-12 max-w-2xl mx-auto">
           <div className="bg-festival-dark rounded-xl p-6 text-center border border-festival-gray">
             <Users className="h-8 w-8 text-festival-yellow mx-auto mb-3" />
@@ -221,7 +221,6 @@ export default function Partenaires() {
           </div>
         </div>
 
-        {/* Barre de recherche */}
         <div className="max-w-md mx-auto mb-10">
           <div className="relative">
             <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-500" />
@@ -238,7 +237,6 @@ export default function Partenaires() {
           </div>
         </div>
 
-        {/* Liste des partenaires */}
         {filteredPartenaires.length === 0 ? (
           <div className="text-center py-12 bg-festival-dark rounded-xl border border-festival-gray">
             <Building2 className="h-16 w-16 text-gray-500 mx-auto mb-4" />
@@ -320,7 +318,6 @@ export default function Partenaires() {
               ))}
             </div>
 
-            {/* Pagination */}
             {totalPages > 1 && (
               <div className="flex justify-center items-center gap-4 mt-8">
                 <button
@@ -353,7 +350,6 @@ export default function Partenaires() {
           </>
         )}
 
-        {/* Bouton retour */}
         <div className="text-center mt-12">
           <Link
             to="/"

@@ -19,11 +19,13 @@ export default function LoginReservation() {
 
   useEffect(() => {
     mountedRef.current = true;
+    
     // Vérifier si déjà connecté
     const clientId = localStorage.getItem('reservation_client_id');
     if (clientId) {
       navigate('/reservation/mes-reservations');
     }
+    
     return () => {
       mountedRef.current = false;
     };
@@ -34,6 +36,11 @@ export default function LoginReservation() {
     
     if (!formData.email.trim()) {
       newErrors.email = 'L\'email est requis';
+    } else {
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(formData.email.trim())) {
+        newErrors.email = 'Format d\'email invalide';
+      }
     }
     
     if (!formData.password) {
@@ -60,7 +67,7 @@ export default function LoginReservation() {
     }
     
     if (submitInProgress.current) {
-      toast.info('Connexion en cours, veuillez patienter...');
+      toast.error('Connexion en cours, veuillez patienter...');
       return;
     }
     
@@ -79,28 +86,33 @@ export default function LoginReservation() {
         // Stocker l'ID client dans le localStorage
         localStorage.setItem('reservation_client_id', result.client_id);
         localStorage.setItem('reservation_client_email', result.email);
+        sessionStorage.setItem('reservation_client_id', result.client_id);
+        sessionStorage.setItem('reservation_client_email', result.email);
         
-        // Si le compte était inactif, on le réactive automatiquement
-        if (result.est_actif === false) {
-          toast.success('Votre compte a été réactivé !');
+        toast.success('Connexion réussie !');
+        
+        // Vérifier s'il y a une redirection en attente
+        const redirectPath = localStorage.getItem('reservation_redirect_after_login');
+        if (redirectPath) {
+          localStorage.removeItem('reservation_redirect_after_login');
+          navigate(redirectPath);
         } else {
-          toast.success('Connexion réussie !');
+          navigate('/reservation/mes-reservations');
         }
-        
-        // Redirection vers la page des réservations
-        setTimeout(() => {
-          if (mountedRef.current) {
-            navigate('/reservation/mes-reservations');
-          }
-        }, 500);
       } else {
         setErrors({ general: result.error || 'Email ou mot de passe incorrect' });
         toast.error(result.error || 'Email ou mot de passe incorrect');
       }
     } catch (error) {
       console.error('❌ Erreur connexion réservation:', error);
-      setErrors({ general: 'Une erreur est survenue' });
-      toast.error('Erreur lors de la connexion');
+      
+      if (error.message?.includes('network') || error.message?.includes('fetch')) {
+        setErrors({ general: 'Erreur réseau. Vérifiez votre connexion.' });
+        toast.error('Erreur réseau. Vérifiez votre connexion.');
+      } else {
+        setErrors({ general: 'Une erreur est survenue' });
+        toast.error('Erreur lors de la connexion');
+      }
     } finally {
       setLoading(false);
       setTimeout(() => {
@@ -112,14 +124,16 @@ export default function LoginReservation() {
   const handleLogout = () => {
     localStorage.removeItem('reservation_client_id');
     localStorage.removeItem('reservation_client_email');
+    sessionStorage.removeItem('reservation_client_id');
+    sessionStorage.removeItem('reservation_client_email');
     toast.success('Déconnexion réussie');
     navigate('/');
   };
 
-  // Vérifier si un client est déjà connecté
   const clientId = localStorage.getItem('reservation_client_id');
   const clientEmail = localStorage.getItem('reservation_client_email');
 
+  // Si déjà connecté, afficher les options
   if (clientId) {
     return (
       <div className="min-h-screen bg-festival-black flex items-center justify-center py-12 px-4">

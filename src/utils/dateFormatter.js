@@ -2,20 +2,97 @@
 // =====================================================
 // GESTION UNIVERSELLE DES FUSEAUX HORAIRES
 // Adapte automatiquement les dates UTC au fuseau local
+// Avec gestion robuste des erreurs et des timezones
 // =====================================================
 
-/**
- * Convertit une date UTC en date locale pour affichage
- * @param {string|Date} utcDate - Date en UTC
- * @returns {Date|null} - Date dans le fuseau local
- */
+// =====================================================
+// CONSTANTES ET CONFIGURATION
+// =====================================================
+const DEFAULT_LOCALE = 'fr-FR';
+const FALLBACK_LOCALE = 'fr-FR';
+
+// Cache pour les performances
+const timezoneCache = new Map();
+const formatCache = new Map();
+
+// =====================================================
+// DÉTECTION DU FUSEAU HORAIRE (AVEC CACHE)
+// =====================================================
+export const getUserTimeZone = () => {
+  const cached = timezoneCache.get('timezone');
+  if (cached) return cached;
+  
+  try {
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    timezoneCache.set('timezone', timezone);
+    return timezone;
+  } catch (error) {
+    console.error('❌ Erreur détection fuseau horaire:', error);
+    return 'UTC';
+  }
+};
+
+// =====================================================
+// DÉTECTION DE LA LOCALE (AVEC CACHE)
+// =====================================================
+export const getUserLocale = () => {
+  const cached = timezoneCache.get('locale');
+  if (cached) return cached;
+  
+  try {
+    const locale = navigator.language || DEFAULT_LOCALE;
+    timezoneCache.set('locale', locale);
+    return locale;
+  } catch (error) {
+    console.error('❌ Erreur détection locale:', error);
+    return FALLBACK_LOCALE;
+  }
+};
+
+// =====================================================
+// DÉTECTION DE L'OFFSET UTC
+// =====================================================
+export const getUserUTCOffset = () => {
+  const cached = timezoneCache.get('offset');
+  if (cached) return cached;
+  
+  try {
+    const offset = -new Date().getTimezoneOffset();
+    const hours = Math.floor(Math.abs(offset) / 60);
+    const minutes = Math.abs(offset) % 60;
+    const sign = offset >= 0 ? '+' : '-';
+    const offsetStr = `${sign}${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+    timezoneCache.set('offset', offsetStr);
+    return offsetStr;
+  } catch (error) {
+    console.error('❌ Erreur calcul offset UTC:', error);
+    return '+00:00';
+  }
+};
+
+// =====================================================
+// VALIDATION DE DATE
+// =====================================================
+const isValidDate = (date) => {
+  if (!date) return false;
+  
+  try {
+    const d = new Date(date);
+    return !isNaN(d.getTime());
+  } catch {
+    return false;
+  }
+};
+
+// =====================================================
+// CONVERSION UTC VERS LOCAL
+// =====================================================
 export const utcToLocal = (utcDate) => {
   if (!utcDate) return null;
+  
   try {
+    if (!isValidDate(utcDate)) return null;
     const date = new Date(utcDate);
-    // Vérifier si la date est valide
-    if (isNaN(date.getTime())) return null;
-    // Le navigateur convertit automatiquement en heure locale
     return date;
   } catch (error) {
     console.error('❌ Erreur conversion UTC -> Local:', error);
@@ -23,18 +100,17 @@ export const utcToLocal = (utcDate) => {
   }
 };
 
-/**
- * Formate une date pour affichage local avec options personnalisables
- * @param {string|Date} utcDate - Date en UTC
- * @param {Object} options - Options de formatage Intl
- * @returns {string} - Date formatée dans la locale de l'utilisateur
- */
+// =====================================================
+// FORMATAGE DE DATE AVEC OPTIONS (AVEC CACHE)
+// =====================================================
 export const formatLocalDate = (utcDate, options = {}) => {
   if (!utcDate) return '';
   
   try {
+    if (!isValidDate(utcDate)) return '';
+    
     const date = new Date(utcDate);
-    if (isNaN(date.getTime())) return '';
+    const locale = getUserLocale();
     
     const defaultOptions = {
       day: '2-digit',
@@ -44,36 +120,48 @@ export const formatLocalDate = (utcDate, options = {}) => {
       minute: '2-digit'
     };
     
-    // Utiliser la langue du navigateur
-    const locale = navigator.language || 'fr-FR';
+    const cacheKey = `${utcDate}-${JSON.stringify(options)}`;
+    const cached = formatCache.get(cacheKey);
+    if (cached) return cached;
     
-    return new Intl.DateTimeFormat(locale, { ...defaultOptions, ...options }).format(date);
+    const formatted = new Intl.DateTimeFormat(locale, { 
+      ...defaultOptions, 
+      ...options,
+      timeZone: getUserTimeZone()
+    }).format(date);
+    
+    // Cache limité à 100 entrées
+    if (formatCache.size > 100) {
+      const firstKey = formatCache.keys().next().value;
+      formatCache.delete(firstKey);
+    }
+    formatCache.set(cacheKey, formatted);
+    
+    return formatted;
   } catch (error) {
     console.error('❌ Erreur formatage date:', error);
-    // Fallback simple
     const date = new Date(utcDate);
     return date.toLocaleString();
   }
 };
 
-/**
- * Formate une date courte (sans heure)
- * @param {string|Date} utcDate - Date en UTC
- * @returns {string} - Date courte formatée
- */
+// =====================================================
+// FORMATAGE DATE COURTE
+// =====================================================
 export const formatShortDate = (utcDate) => {
   if (!utcDate) return '';
   
   try {
-    const date = new Date(utcDate);
-    if (isNaN(date.getTime())) return '';
+    if (!isValidDate(utcDate)) return '';
     
-    const locale = navigator.language || 'fr-FR';
+    const date = new Date(utcDate);
+    const locale = getUserLocale();
     
     return new Intl.DateTimeFormat(locale, {
       day: '2-digit',
       month: '2-digit',
-      year: 'numeric'
+      year: 'numeric',
+      timeZone: getUserTimeZone()
     }).format(date);
   } catch (error) {
     console.error('❌ Erreur formatage date courte:', error);
@@ -82,26 +170,25 @@ export const formatShortDate = (utcDate) => {
   }
 };
 
-/**
- * Formate une date avec le mois en lettres
- * @param {string|Date} utcDate - Date en UTC
- * @returns {string} - Date formatée avec mois en lettres
- */
+// =====================================================
+// FORMATAGE DATE LONGUE
+// =====================================================
 export const formatLongDate = (utcDate) => {
   if (!utcDate) return '';
   
   try {
-    const date = new Date(utcDate);
-    if (isNaN(date.getTime())) return '';
+    if (!isValidDate(utcDate)) return '';
     
-    const locale = navigator.language || 'fr-FR';
+    const date = new Date(utcDate);
+    const locale = getUserLocale();
     
     return new Intl.DateTimeFormat(locale, {
       day: 'numeric',
       month: 'long',
       year: 'numeric',
       hour: '2-digit',
-      minute: '2-digit'
+      minute: '2-digit',
+      timeZone: getUserTimeZone()
     }).format(date);
   } catch (error) {
     console.error('❌ Erreur formatage date longue:', error);
@@ -110,17 +197,16 @@ export const formatLongDate = (utcDate) => {
   }
 };
 
-/**
- * Formate une date pour input datetime-local (toujours en local)
- * @param {string|Date} utcDate - Date en UTC
- * @returns {string} - Date formatée pour input datetime-local (YYYY-MM-DDTHH:MM)
- */
+// =====================================================
+// FORMATAGE POUR INPUT DATETIME-LOCAL
+// =====================================================
 export const formatForDateTimeLocal = (utcDate) => {
   if (!utcDate) return '';
   
   try {
+    if (!isValidDate(utcDate)) return '';
+    
     const date = new Date(utcDate);
-    if (isNaN(date.getTime())) return '';
     
     const year = date.getFullYear();
     const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -135,19 +221,16 @@ export const formatForDateTimeLocal = (utcDate) => {
   }
 };
 
-/**
- * Obtient l'heure locale actuelle de l'utilisateur
- * @returns {Date} - Date locale actuelle
- */
+// =====================================================
+// DATE LOCALE ACTUELLE
+// =====================================================
 export const getLocalNow = () => {
   return new Date();
 };
 
-/**
- * Ajoute des jours à une date et retourne au format datetime-local
- * @param {number} days - Nombre de jours à ajouter (défaut: 30)
- * @returns {string} - Date formatée pour input datetime-local
- */
+// =====================================================
+// DATE D'EXPIRATION PAR DÉFAUT
+// =====================================================
 export const getDefaultExpiryDateLocal = (days = 30) => {
   try {
     const date = new Date();
@@ -166,49 +249,18 @@ export const getDefaultExpiryDateLocal = (days = 30) => {
   }
 };
 
-/**
- * Affiche le fuseau horaire détecté de l'utilisateur
- * @returns {string} - Nom du fuseau horaire (ex: "Africa/Ouagadougou")
- */
-export const getUserTimeZone = () => {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone;
-  } catch (error) {
-    console.error('❌ Erreur détection fuseau horaire:', error);
-    return 'Inconnu';
-  }
-};
-
-/**
- * Affiche l'offset UTC de l'utilisateur
- * @returns {string} - Offset formaté (ex: "+02:00")
- */
-export const getUserUTCOffset = () => {
-  try {
-    const offset = -new Date().getTimezoneOffset();
-    const hours = Math.floor(Math.abs(offset) / 60);
-    const minutes = Math.abs(offset) % 60;
-    const sign = offset >= 0 ? '+' : '-';
-    return `${sign}${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
-  } catch (error) {
-    console.error('❌ Erreur calcul offset UTC:', error);
-    return '';
-  }
-};
-
-/**
- * Vérifie si une date est expirée (comparaison en temps réel local)
- * @param {string|Date} utcDate - Date d'expiration en UTC
- * @returns {boolean} - true si expiré
- */
+// =====================================================
+// VÉRIFICATION D'EXPIRATION
+// =====================================================
 export const isExpired = (utcDate) => {
   if (!utcDate) return false;
   
   try {
-    const expiryDate = new Date(utcDate);
-    if (isNaN(expiryDate.getTime())) return false;
+    if (!isValidDate(utcDate)) return false;
     
+    const expiryDate = new Date(utcDate);
     const now = new Date();
+    
     return expiryDate < now;
   } catch (error) {
     console.error('❌ Erreur vérification expiration:', error);
@@ -216,45 +268,67 @@ export const isExpired = (utcDate) => {
   }
 };
 
-/**
- * Calcule le temps restant avant expiration
- * @param {string|Date} utcDate - Date d'expiration en UTC
- * @returns {Object} - { days, hours, minutes, isExpired, totalMs }
- */
+// =====================================================
+// CALCUL DU TEMPS RESTANT
+// =====================================================
 export const getTimeRemaining = (utcDate) => {
   if (!utcDate) {
-    return { days: 0, hours: 0, minutes: 0, isExpired: true, totalMs: 0 };
+    return { days: 0, hours: 0, minutes: 0, seconds: 0, isExpired: true, totalMs: 0 };
   }
   
   try {
-    const expiryDate = new Date(utcDate);
-    if (isNaN(expiryDate.getTime())) {
-      return { days: 0, hours: 0, minutes: 0, isExpired: true, totalMs: 0 };
+    if (!isValidDate(utcDate)) {
+      return { days: 0, hours: 0, minutes: 0, seconds: 0, isExpired: true, totalMs: 0 };
     }
     
+    const expiryDate = new Date(utcDate);
     const now = new Date();
     const totalMs = expiryDate - now;
     
     if (totalMs <= 0) {
-      return { days: 0, hours: 0, minutes: 0, isExpired: true, totalMs: 0 };
+      return { days: 0, hours: 0, minutes: 0, seconds: 0, isExpired: true, totalMs: 0 };
     }
     
     const days = Math.floor(totalMs / (1000 * 60 * 60 * 24));
     const hours = Math.floor((totalMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
     const minutes = Math.floor((totalMs % (1000 * 60 * 60)) / (1000 * 60));
+    const seconds = Math.floor((totalMs % (1000 * 60)) / 1000);
     
-    return { days, hours, minutes, isExpired: false, totalMs };
+    return { days, hours, minutes, seconds, isExpired: false, totalMs };
   } catch (error) {
     console.error('❌ Erreur calcul temps restant:', error);
-    return { days: 0, hours: 0, minutes: 0, isExpired: true, totalMs: 0 };
+    return { days: 0, hours: 0, minutes: 0, seconds: 0, isExpired: true, totalMs: 0 };
   }
 };
 
-/**
- * Convertit une date locale en UTC pour envoi à la base de données
- * @param {string} localDateTimeString - Date locale au format YYYY-MM-DDTHH:MM
- * @returns {string} - Date ISO en UTC
- */
+// =====================================================
+// FORMATAGE DU TEMPS RESTANT (TEXTE LISIBLE)
+// =====================================================
+export const formatTimeRemaining = (utcDate) => {
+  const remaining = getTimeRemaining(utcDate);
+  
+  if (remaining.isExpired) {
+    return 'Expiré';
+  }
+  
+  if (remaining.days > 0) {
+    return `${remaining.days}j ${remaining.hours}h`;
+  }
+  
+  if (remaining.hours > 0) {
+    return `${remaining.hours}h ${remaining.minutes}m`;
+  }
+  
+  if (remaining.minutes > 0) {
+    return `${remaining.minutes}m ${remaining.seconds}s`;
+  }
+  
+  return `${remaining.seconds}s`;
+};
+
+// =====================================================
+// CONVERSION LOCAL VERS UTC
+// =====================================================
 export const localToUTC = (localDateTimeString) => {
   if (!localDateTimeString) return null;
   
@@ -269,17 +343,17 @@ export const localToUTC = (localDateTimeString) => {
   }
 };
 
-/**
- * Obtient la différence entre l'heure locale et l'heure serveur (pour debug)
- * @param {Date} serverTime - Heure serveur reçue
- * @returns {Object} - Informations de décalage
- */
+// =====================================================
+// DIFFÉRENCE ENTRE HEURE LOCALE ET SERVEUR
+// =====================================================
 export const getTimeDifference = (serverTime) => {
   if (!serverTime) return null;
   
   try {
     const localTime = new Date();
     const serverDate = new Date(serverTime);
+    
+    if (isNaN(serverDate.getTime())) return null;
     
     const diffMs = localTime - serverDate;
     const diffMinutes = Math.floor(Math.abs(diffMs) / (1000 * 60));
@@ -300,19 +374,81 @@ export const getTimeDifference = (serverTime) => {
   }
 };
 
-// Export par défaut de toutes les fonctions
+// =====================================================
+// COMPARAISON DE DATES (IGNORE L'HEURE)
+// =====================================================
+export const isSameDay = (date1, date2) => {
+  if (!date1 || !date2) return false;
+  
+  try {
+    const d1 = new Date(date1);
+    const d2 = new Date(date2);
+    
+    if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return false;
+    
+    return d1.getFullYear() === d2.getFullYear() &&
+           d1.getMonth() === d2.getMonth() &&
+           d1.getDate() === d2.getDate();
+  } catch (error) {
+    console.error('❌ Erreur comparaison dates:', error);
+    return false;
+  }
+};
+
+// =====================================================
+// AJOUTER DES JOURS À UNE DATE
+// =====================================================
+export const addDays = (date, days) => {
+  if (!date) return null;
+  
+  try {
+    const d = new Date(date);
+    if (isNaN(d.getTime())) return null;
+    
+    d.setDate(d.getDate() + days);
+    return d;
+  } catch (error) {
+    console.error('❌ Erreur ajout jours:', error);
+    return null;
+  }
+};
+
+// =====================================================
+// INVALIDER LE CACHE DE FORMATAGE
+// =====================================================
+export const invalidateFormatCache = () => {
+  formatCache.clear();
+};
+
+// =====================================================
+// NETTOYER TOUS LES CACHES
+// =====================================================
+export const clearAllCaches = () => {
+  timezoneCache.clear();
+  formatCache.clear();
+};
+
+// =====================================================
+// EXPORT PAR DÉFAUT
+// =====================================================
 export default {
   utcToLocal,
   formatLocalDate,
   formatShortDate,
   formatLongDate,
   formatForDateTimeLocal,
+  formatTimeRemaining,
   getLocalNow,
   getDefaultExpiryDateLocal,
   getUserTimeZone,
+  getUserLocale,
   getUserUTCOffset,
   isExpired,
   getTimeRemaining,
   localToUTC,
-  getTimeDifference
+  getTimeDifference,
+  isSameDay,
+  addDays,
+  invalidateFormatCache,
+  clearAllCaches
 };

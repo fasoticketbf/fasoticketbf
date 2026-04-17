@@ -1,39 +1,31 @@
 {
   "name": "FASO TICKET",
   "short_name": "FASO TICKET",
-  "description": "Solution de billetterie simple et sécurisée pour vos événements au Burkina Faso",
-  "start_url": "/",
-  "display": "standalone",
+  "description": "Billetterie événementielle au Burkina Faso",
+  "theme_color": "#000000",
   "background_color": "#000000",
-  "theme_color": "#FFD700",
+  "display": "standalone",
   "orientation": "portrait",
   "scope": "/",
-  "lang": "fr",
-  "categories": ["business", "entertainment", "events"],
+  "start_url": "/",
   "icons": [
     {
-      "src": "/icons/favicon-16x16.png",
-      "sizes": "16x16",
+      "src": "/icons/icon-72x72.png",
+      "sizes": "72x72",
       "type": "image/png",
-      "purpose": "any"
+      "purpose": "any maskable"
     },
     {
-      "src": "/icons/favicon-32x32.png",
-      "sizes": "32x32",
+      "src": "/icons/icon-96x96.png",
+      "sizes": "96x96",
       "type": "image/png",
-      "purpose": "any"
+      "purpose": "any maskable"
     },
     {
-      "src": "/icons/favicon-64x64.png",
-      "sizes": "64x64",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "/icons/favicon-128x128.png",
+      "src": "/icons/icon-128x128.png",
       "sizes": "128x128",
       "type": "image/png",
-      "purpose": "any"
+      "purpose": "any maskable"
     },
     {
       "src": "/icons/icon-144x144.png",
@@ -64,12 +56,6 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
-    },
-    {
-      "src": "/icons/apple-touch-icon.png",
-      "sizes": "180x180",
-      "type": "image/png",
-      "purpose": "apple touch icon"
     }
   ]
 }

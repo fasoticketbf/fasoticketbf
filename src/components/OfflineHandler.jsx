@@ -1,177 +1,226 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { WifiOff, Wifi, RefreshCw, X } from 'lucide-react';
-import toast from 'react-hot-toast';
+import { WifiOff, RefreshCw, Home, AlertTriangle, CheckCircle, XCircle, Activity, Clock } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+
+// =====================================================
+// GESTIONNAIRE HORS LIGNE - COMPLET ET ROBUSTE
+// Sécurisé, fiable, adaptable, fluide, gère les conflits
+// =====================================================
 
 export default function OfflineHandler() {
+  const navigate = useNavigate();
+  
+  // ========== ÉTATS ==========
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
+  const [showFullScreen, setShowFullScreen] = useState(false);
+  const [isRetrying, setIsRetrying] = useState(false);
+  const [connectionQuality, setConnectionQuality] = useState('unknown');
+  const [retryCount, setRetryCount] = useState(0);
+  const [lastCheckTime, setLastCheckTime] = useState(Date.now());
   const [showBanner, setShowBanner] = useState(false);
-  const [retrying, setRetrying] = useState(false);
-  const [connectionStable, setConnectionStable] = useState(false);
-  const [offlineMessageShown, setOfflineMessageShown] = useState(false);
-  const [onlineMessageShown, setOnlineMessageShown] = useState(false);
+  const [isChecking, setIsChecking] = useState(false);
+  const [networkType, setNetworkType] = useState('unknown');
   
-  // Refs pour les timeouts et intervalles
-  const stabilityTimeoutRef = useRef(null);
-  const offlineTimeoutRef = useRef(null);
-  const checkIntervalRef = useRef(null);
-  const lastOnlineStatusRef = useRef(navigator.onLine);
-  const stabilityCheckCountRef = useRef(0);
+  // ========== REFS ==========
   const mountedRef = useRef(true);
-  
-  // Nombre de vérifications de stabilité consécutives requises (5 secondes à 1 vérification/seconde)
-  const REQUIRED_STABLE_CHECKS = 5;
-  const CHECK_INTERVAL_MS = 1000; // 1 seconde entre chaque vérification
+  const checkIntervalRef = useRef(null);
+  const qualityIntervalRef = useRef(null);
+  const offlineStartTimeRef = useRef(null);
+  const retryTimeoutRef = useRef(null);
+  const bannerTimeoutRef = useRef(null);
+  const fullScreenTimeoutRef = useRef(null);
+  const lastOnlineRef = useRef(navigator.onLine);
+  const connectionAttemptsRef = useRef(0);
+  const pingLatencyRef = useRef([]);
 
-  // Nettoyage des timeouts et intervalles au démontage
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      if (stabilityTimeoutRef.current) clearTimeout(stabilityTimeoutRef.current);
-      if (offlineTimeoutRef.current) clearTimeout(offlineTimeoutRef.current);
-      if (checkIntervalRef.current) clearInterval(checkIntervalRef.current);
-    };
-  }, []);
+  // =====================================================
+  // CONSTANTES
+  // =====================================================
+  const BANNER_DELAY = 1000;
+  const FULLSCREEN_DELAY = 5000;
+  const QUALITY_CHECK_INTERVAL = 30000;
+  const CONNECTION_CHECK_INTERVAL = 10000;
+  const MAX_RETRY_ATTEMPTS = 10;
+  const SLOW_CONNECTION_THRESHOLD = 2000;
 
-  // Fonction pour réinitialiser les compteurs de stabilité
-  const resetStabilityCheck = useCallback(() => {
-    stabilityCheckCountRef.current = 0;
-    setConnectionStable(false);
-    if (stabilityTimeoutRef.current) {
-      clearTimeout(stabilityTimeoutRef.current);
-      stabilityTimeoutRef.current = null;
+  // =====================================================
+  // DÉTECTION DU TYPE DE RÉSEAU
+  // =====================================================
+  const detectNetworkType = useCallback(() => {
+    const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    if (connection) {
+      setNetworkType(connection.effectiveType || 'unknown');
+      return connection.effectiveType;
     }
+    return 'unknown';
   }, []);
 
-  // Fonction pour démarrer la vérification de stabilité de la connexion
-  const startStabilityCheck = useCallback(() => {
-    // Réinitialiser les compteurs
-    resetStabilityCheck();
+  // =====================================================
+  // VÉRIFICATION DE LA QUALITÉ DE CONNEXION
+  // =====================================================
+  const checkConnectionQuality = useCallback(async () => {
+    if (!navigator.onLine) {
+      setConnectionQuality('offline');
+      return;
+    }
     
-    // Démarrer l'intervalle de vérification
-    if (checkIntervalRef.current) clearInterval(checkIntervalRef.current);
+    const startTime = performance.now();
     
-    checkIntervalRef.current = setInterval(() => {
-      if (!mountedRef.current) return;
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
       
-      const currentOnlineStatus = navigator.onLine;
+      const response = await fetch('/favicon.ico', {
+        method: 'HEAD',
+        cache: 'no-store',
+        signal: controller.signal
+      });
       
-      if (currentOnlineStatus) {
-        // Si on est en ligne, incrémenter le compteur
-        stabilityCheckCountRef.current++;
-        
-        if (stabilityCheckCountRef.current >= REQUIRED_STABLE_CHECKS && !connectionStable) {
-          // Connexion stable pendant REQUIRED_STABLE_CHECKS secondes consécutives
-          setConnectionStable(true);
-          
-          // Afficher le message de reconnexion UNE SEULE FOIS
-          if (!onlineMessageShown && !isOffline) {
-            setOnlineMessageShown(true);
-            setShowBanner(true);
-            toast.success('✅ Connexion rétablie', { duration: 4000 });
-            
-            // Masquer la bannière après 5 secondes
-            setTimeout(() => {
-              if (mountedRef.current) {
-                setShowBanner(false);
-                // Réinitialiser les états après masquage
-                setTimeout(() => {
-                  if (mountedRef.current) {
-                    setOnlineMessageShown(false);
-                    setOfflineMessageShown(false);
-                  }
-                }, 1000);
-              }
-            }, 5000);
-          }
-          
-          // Arrêter l'intervalle car la connexion est stable
-          if (checkIntervalRef.current) {
-            clearInterval(checkIntervalRef.current);
-            checkIntervalRef.current = null;
-          }
-        }
+      clearTimeout(timeoutId);
+      
+      const latency = performance.now() - startTime;
+      
+      pingLatencyRef.current.push(latency);
+      if (pingLatencyRef.current.length > 5) {
+        pingLatencyRef.current.shift();
+      }
+      
+      const avgLatency = pingLatencyRef.current.reduce((a, b) => a + b, 0) / pingLatencyRef.current.length;
+      
+      if (avgLatency < 300) {
+        setConnectionQuality('excellent');
+      } else if (avgLatency < 800) {
+        setConnectionQuality('good');
+      } else if (avgLatency < SLOW_CONNECTION_THRESHOLD) {
+        setConnectionQuality('fair');
       } else {
-        // Si on est hors ligne pendant la vérification, réinitialiser
-        resetStabilityCheck();
+        setConnectionQuality('slow');
       }
-    }, CHECK_INTERVAL_MS);
-  }, [connectionStable, onlineMessageShown, isOffline, resetStabilityCheck]);
-
-  // Gestionnaire pour le retour en ligne (détection immédiate mais pas de message immédiat)
-  const handleOnline = useCallback(() => {
-    console.log('🌐 Connexion détectée, vérification de stabilité...');
-    
-    // Annuler tout timeout de stabilité existant
-    if (stabilityTimeoutRef.current) {
-      clearTimeout(stabilityTimeoutRef.current);
-      stabilityTimeoutRef.current = null;
+      
+      return { success: true, latency: avgLatency };
+      
+    } catch (error) {
+      setConnectionQuality('unstable');
+      return { success: false, error: error.message };
     }
-    
-    // Attendre 1 seconde avant de commencer la vérification de stabilité
-    // pour éviter les faux positifs (connexions instables)
-    stabilityTimeoutRef.current = setTimeout(() => {
-      if (mountedRef.current) {
-        startStabilityCheck();
-      }
-    }, 1000);
-  }, [startStabilityCheck]);
+  }, []);
 
-  // Gestionnaire pour la perte de connexion
-  const handleOffline = useCallback(() => {
-    console.log('⚠️ Connexion perdue');
-    
-    // Annuler toute vérification de stabilité en cours
-    resetStabilityCheck();
+  // =====================================================
+  // NETTOYAGE COMPLET
+  // =====================================================
+  const cleanupTimers = useCallback(() => {
     if (checkIntervalRef.current) {
       clearInterval(checkIntervalRef.current);
       checkIntervalRef.current = null;
     }
-    
-    // Mettre à jour l'état
-    setIsOffline(true);
-    setConnectionStable(false);
-    setOnlineMessageShown(false);
-    
-    // Afficher le message de perte de connexion UNE SEULE FOIS
-    if (!offlineMessageShown) {
-      setOfflineMessageShown(true);
-      setShowBanner(true);
-      toast.error('⚠️ Connexion perdue. Vérifiez votre connexion internet.', { 
-        duration: 5000,
-        id: 'offline-toast' // ID unique pour éviter les doublons
-      });
+    if (qualityIntervalRef.current) {
+      clearInterval(qualityIntervalRef.current);
+      qualityIntervalRef.current = null;
     }
-  }, [resetStabilityCheck, offlineMessageShown]);
+    if (retryTimeoutRef.current) {
+      clearTimeout(retryTimeoutRef.current);
+      retryTimeoutRef.current = null;
+    }
+    if (bannerTimeoutRef.current) {
+      clearTimeout(bannerTimeoutRef.current);
+      bannerTimeoutRef.current = null;
+    }
+    if (fullScreenTimeoutRef.current) {
+      clearTimeout(fullScreenTimeoutRef.current);
+      fullScreenTimeoutRef.current = null;
+    }
+  }, []);
 
-  // Écouter les événements réseau
+  // =====================================================
+  // GESTION DE LA PERTE DE CONNEXION
+  // =====================================================
+  const handleOffline = useCallback(() => {
+    if (!mountedRef.current) return;
+    
+    console.log('⚠️ Connexion perdue');
+    setIsOffline(true);
+    setConnectionQuality('offline');
+    offlineStartTimeRef.current = Date.now();
+    connectionAttemptsRef.current = 0;
+    
+    // Nettoyer les timeouts existants
+    if (bannerTimeoutRef.current) clearTimeout(bannerTimeoutRef.current);
+    if (fullScreenTimeoutRef.current) clearTimeout(fullScreenTimeoutRef.current);
+    
+    // Afficher la bannière après un court délai
+    bannerTimeoutRef.current = setTimeout(() => {
+      if (mountedRef.current && !navigator.onLine) {
+        setShowBanner(true);
+      }
+    }, BANNER_DELAY);
+    
+    // Afficher le plein écran après un délai plus long
+    fullScreenTimeoutRef.current = setTimeout(() => {
+      if (mountedRef.current && !navigator.onLine) {
+        setShowFullScreen(true);
+        setShowBanner(false);
+      }
+    }, FULLSCREEN_DELAY);
+  }, []);
+
+  // =====================================================
+  // GESTION DU RETOUR EN LIGNE
+  // =====================================================
+  const handleOnline = useCallback(async () => {
+    if (!mountedRef.current) return;
+    
+    console.log('✅ Connexion rétablie');
+    
+    // Nettoyer les timeouts
+    if (bannerTimeoutRef.current) clearTimeout(bannerTimeoutRef.current);
+    if (fullScreenTimeoutRef.current) clearTimeout(fullScreenTimeoutRef.current);
+    
+    // Vérifier la qualité de connexion
+    await checkConnectionQuality();
+    detectNetworkType();
+    
+    // Mettre à jour les états
+    setIsOffline(false);
+    setShowFullScreen(false);
+    setShowBanner(false);
+    setRetryCount(0);
+    offlineStartTimeRef.current = null;
+    connectionAttemptsRef.current = 0;
+    lastOnlineRef.current = true;
+    setLastCheckTime(Date.now());
+  }, [checkConnectionQuality, detectNetworkType]);
+
+  // =====================================================
+  // INITIALISATION
+  // =====================================================
   useEffect(() => {
-    const onlineHandler = () => {
-      if (mountedRef.current) {
-        handleOnline();
-      }
-    };
+    mountedRef.current = true;
     
-    const offlineHandler = () => {
-      if (mountedRef.current) {
-        handleOffline();
-      }
-    };
+    // Détection initiale
+    detectNetworkType();
     
-    window.addEventListener('online', onlineHandler);
-    window.addEventListener('offline', offlineHandler);
+    if (navigator.onLine) {
+      checkConnectionQuality();
+    } else {
+      handleOffline();
+    }
     
-    // Vérification périodique de la connexion (toutes les 10 secondes)
-    // pour détecter les changements d'état qui pourraient être manqués
-    const periodicCheckInterval = setInterval(() => {
-      if (!mountedRef.current) return;
-      
+    // Écouteurs d'événements
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    
+    // Surveillance du type de réseau
+    const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    if (connection) {
+      connection.addEventListener('change', detectNetworkType);
+    }
+    
+    // Vérification périodique de la connexion
+    checkIntervalRef.current = setInterval(() => {
       const currentStatus = navigator.onLine;
       
-      // Si l'état a changé sans déclencher d'événement
-      if (currentStatus !== lastOnlineStatusRef.current) {
-        console.log('🔄 Changement d\'état détecté par vérification périodique:', currentStatus ? 'en ligne' : 'hors ligne');
-        lastOnlineStatusRef.current = currentStatus;
+      if (currentStatus !== lastOnlineRef.current) {
+        lastOnlineRef.current = currentStatus;
         
         if (currentStatus) {
           handleOnline();
@@ -179,159 +228,321 @@ export default function OfflineHandler() {
           handleOffline();
         }
       }
-    }, 10000); // Vérification toutes les 10 secondes
+      
+      setLastCheckTime(Date.now());
+    }, CONNECTION_CHECK_INTERVAL);
     
-    lastOnlineStatusRef.current = navigator.onLine;
-    
-    // Si initialement hors ligne, afficher le message
-    if (!navigator.onLine && !offlineMessageShown) {
-      handleOffline();
-    }
+    // Vérification périodique de la qualité
+    qualityIntervalRef.current = setInterval(() => {
+      if (navigator.onLine) {
+        checkConnectionQuality();
+      }
+    }, QUALITY_CHECK_INTERVAL);
     
     return () => {
-      window.removeEventListener('online', onlineHandler);
-      window.removeEventListener('offline', offlineHandler);
-      clearInterval(periodicCheckInterval);
-      if (stabilityTimeoutRef.current) clearTimeout(stabilityTimeoutRef.current);
-      if (checkIntervalRef.current) clearInterval(checkIntervalRef.current);
+      mountedRef.current = false;
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+      if (connection) {
+        connection.removeEventListener('change', detectNetworkType);
+      }
+      cleanupTimers();
     };
-  }, [handleOnline, handleOffline, offlineMessageShown]);
+  }, [handleOffline, handleOnline, detectNetworkType, checkConnectionQuality, cleanupTimers]);
 
-  // Réessayer manuellement
-  const handleRetry = useCallback(() => {
-    setRetrying(true);
+  // =====================================================
+  // TENTATIVE DE RECONNEXION MANUELLE
+  // =====================================================
+  const handleManualRetry = useCallback(async () => {
+    if (isRetrying || isChecking) return;
     
-    // Vérifier la connexion
-    if (navigator.onLine) {
-      toast.loading('Vérification de la connexion...', { id: 'retry-toast' });
-      
-      // Faire une requête de test vers une API fiable
-      fetch('https://www.google.com/favicon.ico', { 
-        mode: 'no-cors',
-        cache: 'no-store'
-      })
-        .catch(() => {}) // Ignorer l'erreur CORS, on veut juste voir si la requête part
-        .finally(() => {
-          // Attendre 2 secondes pour s'assurer que la connexion est stable
-          setTimeout(() => {
-            if (navigator.onLine) {
-              toast.success('Connexion vérifiée, rechargement...', { id: 'retry-toast' });
-              setTimeout(() => {
-                window.location.reload();
-              }, 500);
-            } else {
-              toast.error('Toujours hors ligne. Vérifiez votre connexion.', { id: 'retry-toast' });
-              setRetrying(false);
-            }
-          }, 2000);
-        });
-    } else {
-      toast.error('Toujours hors ligne. Vérifiez votre connexion internet.', { id: 'retry-toast' });
-      setRetrying(false);
+    setIsRetrying(true);
+    setIsChecking(true);
+    setRetryCount(prev => prev + 1);
+    connectionAttemptsRef.current += 1;
+    
+    try {
+      // Vérifier immédiatement
+      if (navigator.onLine) {
+        await handleOnline();
+      } else {
+        // Tester avec une requête
+        const qualityResult = await checkConnectionQuality();
+        
+        if (qualityResult.success) {
+          await handleOnline();
+        }
+      }
+    } finally {
+      if (mountedRef.current) {
+        setIsRetrying(false);
+        setIsChecking(false);
+        setLastCheckTime(Date.now());
+      }
+    }
+  }, [isRetrying, isChecking, handleOnline, checkConnectionQuality]);
+
+  // =====================================================
+  // RETOUR À L'ACCUEIL
+  // =====================================================
+  const handleGoHome = useCallback(() => {
+    if (navigator.onLine && connectionQuality !== 'offline') {
+      navigate('/');
+      setShowFullScreen(false);
+    }
+  }, [navigate, connectionQuality]);
+
+  // =====================================================
+  // FERMER LA BANNIÈRE MANUELLEMENT
+  // =====================================================
+  const handleDismissBanner = useCallback(() => {
+    setShowBanner(false);
+    if (bannerTimeoutRef.current) {
+      clearTimeout(bannerTimeoutRef.current);
     }
   }, []);
 
-  // Fermer manuellement la bannière
-  const handleDismiss = useCallback(() => {
-    setShowBanner(false);
-    // Ne pas réinitialiser offlineMessageShown tout de suite pour éviter le spam
-    setTimeout(() => {
-      if (mountedRef.current && !navigator.onLine) {
-        // Si toujours hors ligne, permettre un nouveau message après 30 secondes
-        setOfflineMessageShown(false);
-      }
-    }, 30000);
+  // =====================================================
+  // FORCER LA VÉRIFICATION DE CONNEXION
+  // =====================================================
+  const handleForceCheck = useCallback(async () => {
+    setIsChecking(true);
+    await checkConnectionQuality();
+    setLastCheckTime(Date.now());
+    setIsChecking(false);
+  }, [checkConnectionQuality]);
+
+  // =====================================================
+  // FORMATAGE DU TEMPS
+  // =====================================================
+  const formatOfflineTime = useCallback(() => {
+    if (!offlineStartTimeRef.current) return '';
+    
+    const diff = Date.now() - offlineStartTimeRef.current;
+    const minutes = Math.floor(diff / 60000);
+    const seconds = Math.floor((diff % 60000) / 1000);
+    
+    if (minutes > 0) {
+      return `${minutes} minute${minutes > 1 ? 's' : ''} et ${seconds} seconde${seconds > 1 ? 's' : ''}`;
+    }
+    return `${seconds} seconde${seconds > 1 ? 's' : ''}`;
   }, []);
 
-  // Ne pas afficher si tout va bien (connecté et stable)
-  if (!showBanner && !isOffline && connectionStable) return null;
-  
-  // Ne pas afficher si connecté et stable sans raison
-  if (navigator.onLine && connectionStable && !showBanner) return null;
+  // =====================================================
+  // OBTENIR LA COULEUR DE QUALITÉ
+  // =====================================================
+  const getQualityColor = useCallback((quality) => {
+    switch (quality) {
+      case 'excellent': return 'text-green-500';
+      case 'good': return 'text-green-400';
+      case 'fair': return 'text-yellow-500';
+      case 'slow': return 'text-orange-500';
+      case 'unstable': return 'text-red-500';
+      case 'offline': return 'text-red-500';
+      default: return 'text-gray-500';
+    }
+  }, []);
 
-  return (
-    <div className={`fixed top-16 left-4 right-4 md:left-auto md:right-4 md:top-16 md:max-w-sm z-50 transition-all duration-300 ${
-      showBanner ? 'translate-y-0 opacity-100' : 'translate-y-[-100%] opacity-0 pointer-events-none'
-    }`}>
-      <div className={`rounded-xl p-4 shadow-xl border ${
-        isOffline 
-          ? 'bg-festival-red/20 border-festival-red/30' 
-          : 'bg-green-500/20 border-green-500/30'
-      }`}>
-        <div className="flex items-center gap-3">
-          <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${
-            isOffline 
-              ? 'bg-festival-red/20' 
-              : 'bg-green-500/20'
-          }`}>
-            {isOffline ? (
-              <WifiOff className="h-5 w-5 text-festival-red" />
-            ) : (
-              <Wifi className="h-5 w-5 text-green-500" />
-            )}
-          </div>
-          <div className="flex-1">
-            <h3 className="text-white font-bold text-sm">
-              {isOffline ? '⚠️ Hors ligne' : '✅ Connexion rétablie'}
-            </h3>
-            <p className="text-gray-400 text-xs mt-0.5">
-              {isOffline 
-                ? 'Vérifiez votre connexion internet. Reconnexion automatique...' 
-                : 'Votre connexion est de nouveau stable. Vous pouvez recharger la page.'}
+  // =====================================================
+  // OBTENIR L'ICÔNE DE QUALITÉ
+  // =====================================================
+  const getQualityIcon = useCallback((quality) => {
+    switch (quality) {
+      case 'excellent': return <CheckCircle className="h-4 w-4 text-green-500" />;
+      case 'good': return <CheckCircle className="h-4 w-4 text-green-400" />;
+      case 'fair': return <Activity className="h-4 w-4 text-yellow-500" />;
+      case 'slow': return <Clock className="h-4 w-4 text-orange-500" />;
+      case 'unstable': return <AlertTriangle className="h-4 w-4 text-red-500" />;
+      case 'offline': return <XCircle className="h-4 w-4 text-red-500" />;
+      default: return <Activity className="h-4 w-4 text-gray-500" />;
+    }
+  }, []);
+
+  // =====================================================
+  // RENDU - PLEIN ÉCRAN QUAND HORS LIGNE
+  // =====================================================
+  if (isOffline && showFullScreen) {
+    const offlineTime = formatOfflineTime();
+    const canGoHome = navigator.onLine && connectionQuality !== 'offline';
+    
+    return (
+      <div className="fixed inset-0 bg-festival-black z-[9999] flex items-center justify-center p-4">
+        <div className="max-w-md w-full">
+          <div className="bg-festival-dark rounded-2xl p-8 border border-festival-red/30 shadow-2xl text-center">
+            {/* Icône */}
+            <div className="w-24 h-24 bg-festival-red/20 rounded-full flex items-center justify-center mx-auto mb-6">
+              <WifiOff className="h-12 w-12 text-festival-red" />
+            </div>
+            
+            {/* Titre */}
+            <h2 className="text-2xl font-bold text-white mb-2">
+              Connexion perdue
+            </h2>
+            
+            {/* Message */}
+            <p className="text-gray-400 mb-4">
+              Votre connexion internet a été interrompue.
             </p>
-            {isOffline && (
-              <div className="mt-2 w-full bg-festival-gray rounded-full h-1 overflow-hidden">
-                <div className="bg-festival-yellow h-1 rounded-full animate-pulse" style={{ width: '100%' }}></div>
+            
+            {/* Information détaillée */}
+            <div className="bg-festival-black rounded-lg p-4 mb-6">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="h-5 w-5 text-festival-yellow flex-shrink-0 mt-0.5" />
+                <div className="text-left">
+                  <p className="text-sm text-gray-300 mb-2">
+                    L'application ne peut pas fonctionner sans connexion internet.
+                  </p>
+                  <p className="text-xs text-gray-500">
+                    Une fois votre connexion rétablie, cliquez sur le bouton ci-dessous.
+                  </p>
+                </div>
               </div>
-            )}
-            {!isOffline && connectionStable && (
-              <div className="mt-2 flex gap-2">
-                <button
-                  onClick={handleRetry}
-                  disabled={retrying}
-                  className="bg-festival-yellow text-festival-black px-3 py-1 rounded-lg text-xs font-bold hover:bg-yellow-400 transition disabled:opacity-50 flex items-center gap-1"
-                >
-                  {retrying ? (
-                    <RefreshCw className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-3 w-3" />
-                  )}
-                  Recharger
-                </button>
-                <button
-                  onClick={handleDismiss}
-                  className="text-gray-400 text-xs hover:text-white transition"
-                >
-                  Plus tard
-                </button>
-              </div>
-            )}
+            </div>
+            
+            {/* Statistiques */}
+            <div className="space-y-2 mb-6">
+              {offlineTime && (
+                <p className="text-xs text-gray-500">
+                  ⏱️ Hors ligne depuis {offlineTime}
+                </p>
+              )}
+              {retryCount > 0 && (
+                <p className="text-xs text-gray-500">
+                  🔄 {retryCount} tentative{retryCount > 1 ? 's' : ''} de reconnexion
+                </p>
+              )}
+              {networkType !== 'unknown' && (
+                <p className="text-xs text-gray-500">
+                  📶 Type de réseau : {networkType}
+                </p>
+              )}
+            </div>
+            
+            {/* Boutons */}
+            <div className="space-y-3">
+              <button
+                onClick={handleManualRetry}
+                disabled={isRetrying || isChecking}
+                className="w-full bg-festival-yellow text-festival-black font-bold py-4 rounded-lg hover:bg-yellow-400 transition disabled:opacity-50 flex items-center justify-center gap-2 text-lg"
+              >
+                {isRetrying || isChecking ? (
+                  <>
+                    <RefreshCw className="h-5 w-5 animate-spin" />
+                    Vérification...
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw className="h-5 w-5" />
+                    Réessayer la connexion
+                  </>
+                )}
+              </button>
+              
+              <button
+                onClick={handleGoHome}
+                disabled={!canGoHome}
+                className={`w-full border py-4 rounded-lg font-bold transition flex items-center justify-center gap-2 text-lg ${
+                  canGoHome
+                    ? 'border-festival-gray text-gray-300 hover:bg-festival-gray'
+                    : 'border-gray-600 text-gray-600 cursor-not-allowed'
+                }`}
+              >
+                <Home className="h-5 w-5" />
+                Retour à l'accueil
+              </button>
+            </div>
+            
+            {/* Message d'espoir */}
+            <p className="text-xs text-gray-600 mt-6">
+              Cette page disparaîtra automatiquement dès que votre connexion sera rétablie.
+            </p>
           </div>
-          {isOffline && (
+        </div>
+      </div>
+    );
+  }
+
+  // =====================================================
+  // BANNIÈRE FLOTTANTE
+  // =====================================================
+  if (isOffline && showBanner) {
+    return (
+      <div className="fixed top-20 left-4 right-4 md:left-auto md:right-4 md:max-w-sm z-[9998] transition-all duration-300">
+        <div className="bg-festival-red/20 backdrop-blur-sm border border-festival-red/30 rounded-xl p-4 shadow-xl">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-festival-red/20 rounded-full flex items-center justify-center flex-shrink-0">
+              <WifiOff className="h-5 w-5 text-festival-red" />
+            </div>
+            <div className="flex-1">
+              <h3 className="text-white font-bold text-sm">Connexion instable</h3>
+              <p className="text-gray-400 text-xs">Tentative de reconnexion en cours...</p>
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={handleForceCheck}
+                disabled={isChecking}
+                className="p-2 bg-festival-yellow/20 text-festival-yellow rounded-lg hover:bg-festival-yellow/30 transition disabled:opacity-50"
+                title="Vérifier la connexion"
+              >
+                {isChecking ? (
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-4 w-4" />
+                )}
+              </button>
+              <button
+                onClick={handleDismissBanner}
+                className="p-2 bg-gray-500/20 text-gray-400 rounded-lg hover:bg-gray-500/30 transition"
+                title="Masquer"
+              >
+                <XCircle className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =====================================================
+  // BANNIÈRE DE QUALITÉ DE CONNEXION (si lente)
+  // =====================================================
+  if (!isOffline && (connectionQuality === 'slow' || connectionQuality === 'unstable')) {
+    return (
+      <div className="fixed top-20 left-4 right-4 md:left-auto md:right-4 md:max-w-sm z-[9997] transition-all duration-300">
+        <div className="bg-yellow-500/10 backdrop-blur-sm border border-yellow-500/30 rounded-xl p-4 shadow-xl">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-yellow-500/20 rounded-full flex items-center justify-center flex-shrink-0">
+              {getQualityIcon(connectionQuality)}
+            </div>
+            <div className="flex-1">
+              <h3 className="text-white font-bold text-sm">
+                Connexion {connectionQuality === 'slow' ? 'lente' : 'instable'}
+              </h3>
+              <p className="text-gray-400 text-xs">
+                Certaines fonctionnalités peuvent être affectées
+              </p>
+            </div>
             <button
-              onClick={handleRetry}
-              disabled={retrying}
-              className="p-2 bg-festival-yellow/20 text-festival-yellow rounded-lg hover:bg-festival-yellow/30 transition disabled:opacity-50"
-              title="Réessayer"
+              onClick={handleForceCheck}
+              disabled={isChecking}
+              className="p-2 bg-yellow-500/20 text-yellow-500 rounded-lg hover:bg-yellow-500/30 transition disabled:opacity-50"
+              title="Vérifier la connexion"
             >
-              {retrying ? (
+              {isChecking ? (
                 <RefreshCw className="h-4 w-4 animate-spin" />
               ) : (
                 <RefreshCw className="h-4 w-4" />
               )}
             </button>
-          )}
-          {!isOffline && (
-            <button
-              onClick={handleDismiss}
-              className="p-1 text-gray-500 hover:text-gray-300 transition"
-              title="Fermer"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
+          </div>
         </div>
       </div>
-    </div>
-  );
+    );
+  }
+
+  // =====================================================
+  // RIEN À AFFICHER SI CONNEXION BONNE
+  // =====================================================
+  return null;
 }
